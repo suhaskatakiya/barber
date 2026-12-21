@@ -1,0 +1,28 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build output
+/.next/
+/out/
+/build
+
+# Environment files (keep .env.example committed)
+.env*
+!.env.example
+
+# Testing
+/coverage
+/playwright-report/
+/test-results/
+/blob-report/
+
+# Misc
+.DS_Store
+*.pem
+*.log
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+

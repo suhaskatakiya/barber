@@ -1,0 +1,112 @@
+import path from "path";
+import { expect, test } from "@playwright/test";
+
+const frontFixture = path.join(__dirname, "fixtures", "sample-front.png");
+const sideFixture = path.join(__dirname, "fixtures", "sample-side.png");
+
+test.describe("BeardBrief full mobile flow", () => {
+  test("completes landing to printable brief, verifies retry state, and clears photos on delete/refresh", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // 1. Landing page & region manual override
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Tell your barber exactly what you want." })
+    ).toBeVisible();
+
+    await page.getByLabel("Region & currency").selectOption("IN");
+    await expect(page.getByText("India DPDP")).toBeVisible();
+    await expect(page.getByText(/Planned:.*\(INR\)/)).toBeVisible();
+
+    // 2. Start & consent gating
+    await page.getByRole("link", { name: "Start my brief" }).click();
+    await expect(page).toHaveURL(/\/start$/);
+    await expect(
+      page.locator("main").getByText("India DPDP", { exact: true })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page.locator("main").getByRole("alert")).toContainText("18+");
+
+    const marketingCheckbox = page.getByRole("checkbox", {
+      name: /Optional: Allow my photos/,
+    });
+    await expect(marketingCheckbox).not.toBeChecked();
+
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+
+    // 3. Capture: upload front & 45° side via file fallback
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await expect(page.getByText("EXIF stripped · In memory")).toHaveCount(2);
+
+    // Ensure no photo data leaks into browser storage
+    const storageCounts = await page.evaluate(() => ({
+      local: window.localStorage.length,
+      session: window.sessionStorage.length,
+    }));
+    expect(storageCounts.local).toBe(0);
+    expect(storageCounts.session).toBe(0);
+
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+
+    // 4. Preferences
+    await expect(page).toHaveURL(/\/preferences$/, { timeout: 15000 });
+    await page.getByRole("radio", { name: /Medium/ }).check();
+    await page.getByRole("radio", { name: /Boxed/ }).check();
+    await page.getByRole("radio", { name: /5 min\/day/ }).check();
+    await page.getByLabel("Extra notes for your barber").fill("Keep mustache off lip.");
+    await page.getByRole("button", { name: "Generate previews" }).click();
+
+    // 5. Previews: verify two labeled illustrative options + error/retry flow
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Option B:/ })).toBeVisible();
+    await expect(page.getByText("Illustrative preview").first()).toBeVisible();
+    await expect(page.getByText("What your barber should check in person")).toBeVisible();
+
+    // Verify no attractiveness score language anywhere on previews
+    const previewsText = (await page.locator("main").innerText()).toLowerCase();
+    expect(previewsText).not.toMatch(/attractiveness|\/10|star rating|best match/);
+
+    // Verify error + retry state
+    await page.getByRole("button", { name: "Test retry state" }).click();
+    await expect(page.locator("main").getByRole("alert")).toContainText(
+      "Could not generate previews"
+    );
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+
+    // Select Option B and proceed to printable brief
+    await page.getByRole("button", { name: "Use this option" }).click();
+    await page.getByRole("button", { name: "View printable brief" }).click();
+
+    // 6. Brief page (reflects chosen Option B: Medium Rounded softer edges)
+    await expect(page).toHaveURL(/\/brief$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: /Medium Rounded Beard/ })
+    ).toBeVisible();
+    await expect(page.getByText("Keep mustache off lip.")).toBeVisible();
+    await expect(page.getByText("Plain-language instruction")).toBeVisible();
+    await expect(page.getByText("Illustrative preview").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Print / Save as PDF" })).toBeVisible();
+
+    // Delete photos leaves no data behind even after refresh
+    await page.getByRole("button", { name: "Delete my photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/);
+    await expect(page.getByRole("status")).toContainText("deleted from memory");
+    await expect(page.getByText("EXIF stripped · In memory")).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.getByText("EXIF stripped · In memory")).toHaveCount(0);
+    await page.goto("/brief");
+    await expect(page.getByRole("heading", { name: "No brief ready yet" })).toBeVisible();
+  });
+});

@@ -1,0 +1,118 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { PhotoCaptureCard } from "@/components/PhotoCaptureCard";
+import { CAPTURE_COPY } from "@/content/copy";
+import { useAppStore } from "@/lib/store";
+
+export default function CapturePage() {
+  const router = useRouter();
+  const { state, setPhoto, deletePhotos } = useAppStore();
+  const [error, setError] = useState<string | null>(null);
+
+  const hasFront = Boolean(state.photos.front);
+  const hasSide = Boolean(state.photos.side);
+  const hasAnyPhoto = hasFront || hasSide;
+
+  function handleContinue() {
+    if (!hasFront || !hasSide) {
+      setError(CAPTURE_COPY.requireBothError);
+      return;
+    }
+    setError(null);
+    router.push("/preferences");
+  }
+
+  function handleDeleteAll() {
+    deletePhotos();
+    setError(null);
+  }
+
+  return (
+    <AppShell>
+      <div className="flex flex-col gap-5">
+        <header className="flex flex-col gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">
+            {CAPTURE_COPY.heading}
+          </h1>
+          <p className="text-sm leading-relaxed text-ink-muted">{CAPTURE_COPY.intro}</p>
+          <p className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted">
+            {CAPTURE_COPY.memoryNote}
+          </p>
+        </header>
+
+        {state.photosDeletedNotice && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-accent/25 bg-accent-soft px-3.5 py-2.5 text-xs font-medium text-accent"
+          >
+            {CAPTURE_COPY.deletedNotice}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <PhotoCaptureCard
+            angle="front"
+            title={CAPTURE_COPY.frontTitle}
+            hint={CAPTURE_COPY.frontHint}
+            photo={state.photos.front}
+            onCapture={(photo) => {
+              setPhoto("front", photo);
+              if (error) setError(null);
+            }}
+          />
+
+          <PhotoCaptureCard
+            angle="side"
+            title={CAPTURE_COPY.sideTitle}
+            hint={CAPTURE_COPY.sideHint}
+            photo={state.photos.side}
+            onCapture={(photo) => {
+              setPhoto("side", photo);
+              if (error) setError(null);
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDeleteAll}
+          disabled={!hasAnyPhoto}
+          className="min-h-[44px] w-full rounded-xl border border-danger-line bg-danger-soft px-4 text-sm font-semibold text-danger transition hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {CAPTURE_COPY.deleteButton}
+        </button>
+
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs font-medium text-danger"
+          >
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">
+          <button
+            type="button"
+            onClick={handleContinue}
+            className="min-h-[48px] flex-1 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition hover:bg-accent-hover"
+          >
+            {CAPTURE_COPY.cta}
+          </button>
+          <Link
+            href="/start"
+            className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:bg-paper"
+          >
+            {CAPTURE_COPY.back}
+          </Link>
+        </div>
+      </div>
+    </AppShell>
+  );
+}
+
