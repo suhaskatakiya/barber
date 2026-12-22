@@ -97,4 +97,3 @@ export function AppShell({ children, maxWidth = "narrow" }: AppShellProps) {
     </div>
   );
 }
-

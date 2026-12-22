@@ -43,4 +43,3 @@ describe("region detection and pricing", () => {
     expect(formatRegionPrice(REGIONS.IN)).toContain("₹");
   });
 });
-

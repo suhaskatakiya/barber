@@ -41,4 +41,3 @@ npm run check         # lint + format:check + typecheck + unit tests
 - Keep all UI copy and barber terminology in `src/content/`.
 - Keep image generation behind `src/lib/imageProvider/` so providers can be swapped via `NEXT_PUBLIC_IMAGE_PROVIDER`.
 - Maintain accessible semantics: proper labels, keyboard focus indicators, WCAG AA contrast, and ≥44px touch targets on mobile.
-

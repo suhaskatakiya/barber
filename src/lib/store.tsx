@@ -9,8 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { DEFAULT_REGION, type RegionCode } from "@/config/regions";
-import { DEFAULT_PREFERENCES } from "@/lib/brief";
 import { PREFERENCES_COPY } from "@/content/copy";
+import { DEFAULT_PREFERENCES } from "@/lib/brief";
 import { detectRegionFromLocales, getBrowserLocales } from "@/lib/region";
 import type {
   AppState,
@@ -21,6 +21,13 @@ import type {
   PreviewOption,
 } from "@/lib/types";
 
+function createEphemeralSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 type Action =
   | { type: "SET_REGION_AUTO"; region: RegionCode }
   | { type: "SET_REGION_MANUAL"; region: RegionCode }
@@ -29,13 +36,26 @@ type Action =
   | { type: "DELETE_PHOTOS" }
   | { type: "SET_PREFERENCES"; patch: Partial<BeardPreferences> }
   | { type: "SET_PREVIEWS_LOADING" }
-  | { type: "SET_PREVIEWS_SUCCESS"; options: PreviewOption[] }
-  | { type: "SET_PREVIEWS_ERROR"; message: string }
+  | {
+      type: "SET_PREVIEWS_SUCCESS";
+      options: PreviewOption[];
+      provider: "mock" | "gemini";
+      callsUsed?: number;
+      retriesUsed?: number;
+    }
+  | {
+      type: "SET_PREVIEWS_ERROR";
+      message: string;
+      provider?: "mock" | "gemini";
+      callsUsed?: number;
+      retriesUsed?: number;
+    }
   | { type: "SELECT_PREVIEW"; id: string }
   | { type: "RESET_ALL" };
 
 function createInitialState(): AppState {
   return {
+    sessionId: createEphemeralSessionId(),
     region: DEFAULT_REGION,
     regionIsManual: false,
     consent: {
@@ -51,6 +71,9 @@ function createInitialState(): AppState {
     preferences: { ...DEFAULT_PREFERENCES },
     previewStatus: "idle",
     previewError: null,
+    previewProvider: "mock",
+    previewCallsUsed: 0,
+    previewRetriesUsed: 0,
     previewOptions: [],
     selectedPreviewId: null,
   };
@@ -79,7 +102,6 @@ function appReducer(state: AppState, action: Action): AppState {
           [action.angle]: action.photo,
         },
         photosDeletedNotice: false,
-        // Reset previously generated previews when photos change.
         previewStatus: "idle",
         previewError: null,
         previewOptions: [],
@@ -110,7 +132,6 @@ function appReducer(state: AppState, action: Action): AppState {
           ...action.patch,
           notes: nextNotes,
         },
-        // Invalidate previews whenever preferences change so brief stays accurate.
         previewStatus: "idle",
         previewError: null,
         previewOptions: [],
@@ -130,6 +151,9 @@ function appReducer(state: AppState, action: Action): AppState {
         ...state,
         previewStatus: "success",
         previewError: null,
+        previewProvider: action.provider,
+        previewCallsUsed: action.callsUsed ?? state.previewCallsUsed,
+        previewRetriesUsed: action.retriesUsed ?? state.previewRetriesUsed,
         previewOptions: action.options,
         selectedPreviewId:
           state.selectedPreviewId &&
@@ -143,6 +167,9 @@ function appReducer(state: AppState, action: Action): AppState {
         ...state,
         previewStatus: "error",
         previewError: action.message,
+        previewProvider: action.provider ?? state.previewProvider,
+        previewCallsUsed: action.callsUsed ?? state.previewCallsUsed,
+        previewRetriesUsed: action.retriesUsed ?? state.previewRetriesUsed,
       };
 
     case "SELECT_PREVIEW":
@@ -170,8 +197,18 @@ interface StoreContextValue {
   deletePhotos: () => void;
   setPreferences: (patch: Partial<BeardPreferences>) => void;
   setPreviewsLoading: () => void;
-  setPreviewsSuccess: (options: PreviewOption[]) => void;
-  setPreviewsError: (message: string) => void;
+  setPreviewsSuccess: (payload: {
+    options: PreviewOption[];
+    provider: "mock" | "gemini";
+    callsUsed?: number;
+    retriesUsed?: number;
+  }) => void;
+  setPreviewsError: (payload: {
+    message: string;
+    provider?: "mock" | "gemini";
+    callsUsed?: number;
+    retriesUsed?: number;
+  }) => void;
   selectPreview: (id: string) => void;
   resetAll: () => void;
 }
@@ -200,9 +237,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deletePhotos: () => dispatch({ type: "DELETE_PHOTOS" }),
       setPreferences: (patch) => dispatch({ type: "SET_PREFERENCES", patch }),
       setPreviewsLoading: () => dispatch({ type: "SET_PREVIEWS_LOADING" }),
-      setPreviewsSuccess: (options) =>
-        dispatch({ type: "SET_PREVIEWS_SUCCESS", options }),
-      setPreviewsError: (message) => dispatch({ type: "SET_PREVIEWS_ERROR", message }),
+      setPreviewsSuccess: (payload) =>
+        dispatch({ type: "SET_PREVIEWS_SUCCESS", ...payload }),
+      setPreviewsError: (payload) => dispatch({ type: "SET_PREVIEWS_ERROR", ...payload }),
       selectPreview: (id) => dispatch({ type: "SELECT_PREVIEW", id }),
       resetAll: () => dispatch({ type: "RESET_ALL" }),
     }),

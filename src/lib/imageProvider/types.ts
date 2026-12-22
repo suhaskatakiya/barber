@@ -13,4 +13,3 @@ export interface ImageProvider {
   readonly isMock: boolean;
   generatePreviews(input: GeneratePreviewsInput): Promise<PreviewOption[]>;
 }
-

@@ -16,4 +16,3 @@ export function getImageProvider(): ImageProvider {
       return mockImageProvider;
   }
 }
-

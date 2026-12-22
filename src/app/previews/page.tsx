@@ -2,13 +2,40 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { CheckInPersonList } from "@/components/CheckInPersonList";
 import { PreviewCard } from "@/components/PreviewCard";
 import { PREVIEWS_COPY } from "@/content/copy";
-import { getImageProvider } from "@/lib/imageProvider";
 import { useAppStore } from "@/lib/store";
+import type { PreviewOption, PreviewVariant } from "@/lib/types";
+
+interface PreviewApiSuccess {
+  provider: "mock" | "gemini";
+  option: Omit<PreviewOption, "sideImageUrl">;
+  usage?: {
+    sessionCallsUsed: number;
+    maxSessionCalls: number;
+    retriesUsed: number;
+    retriesRemaining: number;
+  };
+}
+
+interface PreviewApiFailure {
+  provider?: "mock" | "gemini";
+  error?: {
+    code?: string;
+    message?: string;
+  };
+  usage?: {
+    sessionCallsUsed: number;
+    maxSessionCalls: number;
+    retriesUsed: number;
+    retriesRemaining: number;
+  };
+}
+
+const CLIENT_REQUEST_TIMEOUT_MS = 32_000;
 
 export default function PreviewsPage() {
   const router = useRouter();
@@ -21,37 +48,166 @@ export default function PreviewsPage() {
   } = useAppStore();
 
   const requestCounterRef = useRef(0);
+  const [cachedOptions, setCachedOptions] = useState<
+    Partial<Record<PreviewVariant, PreviewOption>>
+  >({});
+  const [failedVariants, setFailedVariants] = useState<PreviewVariant[]>([]);
+
   const { front, side } = state.photos;
-  const provider = getImageProvider();
+
+  const requestVariant = useCallback(
+    async (
+      variant: PreviewVariant,
+      opts: { isRetry: boolean; simulateError: boolean }
+    ): Promise<PreviewApiSuccess> => {
+      if (!front) {
+        throw new Error(PREVIEWS_COPY.missingPhotosBody);
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), CLIENT_REQUEST_TIMEOUT_MS);
+
+      let response: Response;
+      try {
+        response = await fetch("/api/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          // Send ONLY the front cropped photo; 45° side stays strictly on-device.
+          body: JSON.stringify({
+            sessionId: state.sessionId,
+            consent: {
+              isAdult18Plus: state.consent.isAdult18Plus,
+              briefOnlyConsent: state.consent.briefOnlyConsent,
+            },
+            optionVariant: variant,
+            isRetry: opts.isRetry,
+            simulateError: opts.simulateError,
+            frontPhoto: {
+              dataUrl: front.dataUrl,
+              width: front.width,
+              height: front.height,
+            },
+            preferences: state.preferences,
+          }),
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          throw new Error(
+            "Preview generation timed out after 30 seconds. Please try again."
+          );
+        }
+        throw new Error(PREVIEWS_COPY.errorBody);
+      } finally {
+        clearTimeout(timer);
+      }
+
+      let payload: PreviewApiSuccess & PreviewApiFailure;
+      try {
+        payload = (await response.json()) as PreviewApiSuccess & PreviewApiFailure;
+      } catch {
+        throw new Error(PREVIEWS_COPY.errorBody);
+      }
+
+      if (!response.ok || !payload.option) {
+        const err = new Error(
+          payload.error?.message || PREVIEWS_COPY.errorBody
+        ) as Error & {
+          provider?: "mock" | "gemini";
+          usage?: PreviewApiFailure["usage"];
+        };
+        err.provider = payload.provider;
+        err.usage = payload.usage;
+        throw err;
+      }
+
+      return payload;
+    },
+    [front, state.sessionId, state.consent, state.preferences]
+  );
 
   const generate = useCallback(
-    async (simulateError = false) => {
+    async (opts: { simulateError?: boolean; isRetry?: boolean } = {}) => {
       if (!front || !side) return;
+      const simulateError = opts.simulateError === true;
+      const isRetry = opts.isRetry === true;
+
       const requestId = ++requestCounterRef.current;
       setPreviewsLoading();
 
-      try {
-        const options = await provider.generatePreviews({
-          frontPhoto: front,
-          sidePhoto: side,
-          preferences: state.preferences,
-          simulateError,
+      const variantsToFetch: PreviewVariant[] =
+        isRetry && failedVariants.length > 0 ? failedVariants : ["primary", "softer"];
+
+      const workingOptions: Partial<Record<PreviewVariant, PreviewOption>> = isRetry
+        ? { ...cachedOptions }
+        : {};
+      const nextFailed: PreviewVariant[] = [];
+      let detectedProvider: "mock" | "gemini" = state.previewProvider;
+      let latestUsage: PreviewApiSuccess["usage"] | undefined;
+      let lastErrorMessage = PREVIEWS_COPY.errorBody;
+
+      // Option A + Option B (2 regular calls max; retry calls only the failed variant).
+      const results = await Promise.allSettled(
+        variantsToFetch.map((variant) =>
+          requestVariant(variant, { isRetry, simulateError })
+        )
+      );
+
+      if (requestId !== requestCounterRef.current) return;
+
+      results.forEach((result, index) => {
+        const variant = variantsToFetch[index];
+        if (result.status === "fulfilled") {
+          detectedProvider = result.value.provider;
+          latestUsage = result.value.usage ?? latestUsage;
+          workingOptions[variant] = {
+            ...result.value.option,
+            // Attach 45° side photo strictly in memory as barber reference.
+            sideImageUrl: side.dataUrl,
+          };
+        } else {
+          nextFailed.push(variant);
+          const reason = result.reason as Error & {
+            provider?: "mock" | "gemini";
+            usage?: PreviewApiFailure["usage"];
+          };
+          lastErrorMessage = reason?.message || PREVIEWS_COPY.errorBody;
+          if (reason?.provider) detectedProvider = reason.provider;
+          if (reason?.usage) latestUsage = reason.usage;
+        }
+      });
+
+      setCachedOptions(workingOptions);
+      setFailedVariants(nextFailed);
+
+      const orderedOptions: PreviewOption[] = [];
+      if (workingOptions.primary) orderedOptions.push(workingOptions.primary);
+      if (workingOptions.softer) orderedOptions.push(workingOptions.softer);
+
+      if (nextFailed.length > 0 || orderedOptions.length === 0) {
+        setPreviewsError({
+          message: lastErrorMessage,
+          provider: detectedProvider,
+          callsUsed: latestUsage?.sessionCallsUsed,
+          retriesUsed: latestUsage?.retriesUsed,
         });
-        if (requestId === requestCounterRef.current) {
-          setPreviewsSuccess(options);
-        }
-      } catch (err) {
-        if (requestId === requestCounterRef.current) {
-          const message = err instanceof Error ? err.message : PREVIEWS_COPY.errorBody;
-          setPreviewsError(message);
-        }
+        return;
       }
+
+      setPreviewsSuccess({
+        options: orderedOptions,
+        provider: detectedProvider,
+        callsUsed: latestUsage?.sessionCallsUsed,
+        retriesUsed: latestUsage?.retriesUsed,
+      });
     },
     [
       front,
       side,
-      provider,
-      state.preferences,
+      cachedOptions,
+      failedVariants,
+      requestVariant,
+      state.previewProvider,
       setPreviewsLoading,
       setPreviewsSuccess,
       setPreviewsError,
@@ -60,7 +216,7 @@ export default function PreviewsPage() {
 
   useEffect(() => {
     if (front && side && state.previewStatus === "idle") {
-      void generate(false);
+      void generate({ isRetry: false, simulateError: false });
     }
   }, [front, side, state.previewStatus, generate]);
 
@@ -84,6 +240,8 @@ export default function PreviewsPage() {
       </AppShell>
     );
   }
+
+  const canRetry = state.previewProvider === "mock" || state.previewRetriesUsed < 1;
 
   return (
     <AppShell>
@@ -126,17 +284,22 @@ export default function PreviewsPage() {
             <h2 className="text-base font-semibold text-danger">
               {PREVIEWS_COPY.errorHeading}
             </h2>
-            <p className="text-xs leading-relaxed text-ink">{PREVIEWS_COPY.errorBody}</p>
-            {state.previewError && (
-              <p className="text-[11px] text-ink-muted">Details: {state.previewError}</p>
+            <p className="text-xs leading-relaxed text-ink">
+              {state.previewError || PREVIEWS_COPY.errorBody}
+            </p>
+            {canRetry ? (
+              <button
+                type="button"
+                onClick={() => void generate({ isRetry: true, simulateError: false })}
+                className="mt-1 min-h-[44px] w-full rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover sm:w-auto"
+              >
+                {PREVIEWS_COPY.retryButton}
+              </button>
+            ) : (
+              <p className="text-xs font-medium text-ink-muted">
+                {PREVIEWS_COPY.retryExhaustedNote}
+              </p>
             )}
-            <button
-              type="button"
-              onClick={() => void generate(false)}
-              className="mt-1 min-h-[44px] w-full rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover sm:w-auto"
-            >
-              {PREVIEWS_COPY.retryButton}
-            </button>
           </section>
         )}
 
@@ -155,11 +318,11 @@ export default function PreviewsPage() {
 
             <CheckInPersonList heading={PREVIEWS_COPY.checkInPersonHeading} />
 
-            {provider.isMock && (
+            {state.previewProvider === "mock" && (
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => void generate(true)}
+                  onClick={() => void generate({ isRetry: false, simulateError: true })}
                   className="text-xs font-medium text-ink-muted underline underline-offset-2 transition hover:text-ink"
                 >
                   {PREVIEWS_COPY.simulateErrorLabel}

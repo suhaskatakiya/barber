@@ -31,6 +31,8 @@ export function BeardPreviewVisual({
 }) {
   const guidePath = getBeardGuidePath(option.guideOverlay.shape);
 
+  const isRemote = option.source === "remote";
+
   return (
     <div
       className={`grid grid-cols-2 gap-2 ${
@@ -39,7 +41,11 @@ export function BeardPreviewVisual({
     >
       {[
         { src: option.frontImageUrl, label: "Front", isSide: false },
-        { src: option.sideImageUrl, label: "45° side", isSide: true },
+        {
+          src: option.sideImageUrl,
+          label: isRemote ? "45° side (ref)" : "45° side",
+          isSide: true,
+        },
       ].map((frame) => (
         <figure
           key={frame.label}
@@ -50,33 +56,35 @@ export function BeardPreviewVisual({
             alt={`${option.title} — ${frame.label} (${option.illustrativeLabel})`}
             className="h-full w-full object-cover"
           />
-          {/* Non-destructive beard-only outline guide; never alters face shape or skin tone. */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 300 400"
-            className="pointer-events-none absolute inset-0 h-full w-full"
-          >
-            <g transform={frame.isSide ? "translate(14 0)" : undefined}>
-              <path
-                d={guidePath}
-                fill="none"
-                stroke="#1b4332"
-                strokeOpacity="0.9"
-                strokeWidth="4"
-                strokeDasharray={option.variant === "softer" ? "8 6" : "0"}
-                strokeLinecap="round"
-              />
-              <path
-                d={guidePath}
-                fill="none"
-                stroke="#ffffff"
-                strokeOpacity="0.85"
-                strokeWidth="1.5"
-                strokeDasharray={option.variant === "softer" ? "8 6" : "0"}
-                strokeLinecap="round"
-              />
-            </g>
-          </svg>
+          {/* Non-destructive beard-only outline guide for mock previews; skipped for edited remote images. */}
+          {!isRemote && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 300 400"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              <g transform={frame.isSide ? "translate(14 0)" : undefined}>
+                <path
+                  d={guidePath}
+                  fill="none"
+                  stroke="#1b4332"
+                  strokeOpacity="0.9"
+                  strokeWidth="4"
+                  strokeDasharray={option.variant === "softer" ? "8 6" : "0"}
+                  strokeLinecap="round"
+                />
+                <path
+                  d={guidePath}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity="0.85"
+                  strokeWidth="1.5"
+                  strokeDasharray={option.variant === "softer" ? "8 6" : "0"}
+                  strokeLinecap="round"
+                />
+              </g>
+            </svg>
+          )}
           <span
             className={`print-preserve-bg absolute top-1.5 left-1.5 rounded-full bg-ink/85 px-2 py-0.5 font-semibold tracking-wide text-white uppercase ${
               compact ? "text-[9px]" : "text-[10px]"

@@ -70,4 +70,3 @@ npm run test:e2e   # Playwright full mobile flow test (install Chromium once via
 3. Framework preset is auto-detected as **Next.js**. Default build command (`npm run build`) works without modification.
 4. Optionally add `NEXT_PUBLIC_IMAGE_PROVIDER`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel Project Settings → Environment Variables.
 5. Deploy. Confirm `/api/health` returns `{"status":"ok",...}`.
-

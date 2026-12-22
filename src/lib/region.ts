@@ -78,4 +78,3 @@ export function formatRegionPrice(region: RegionConfig): string {
   });
   return formatter.format(region.pricing.singleBrief);
 }
-

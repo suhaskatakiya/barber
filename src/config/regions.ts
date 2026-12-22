@@ -129,4 +129,3 @@ export const REGION_LIST: RegionConfig[] = [
 ];
 
 export const DEFAULT_REGION: RegionCode = "US";
-

@@ -1,7 +1,8 @@
 import type { CapturedPhoto, PhotoAngle } from "@/lib/types";
 
+export const MAX_CLIENT_IMAGE_DIMENSION = 1024;
 const TARGET_WIDTH = 600;
-const TARGET_HEIGHT = 800; // 3:4 portrait framing
+const TARGET_HEIGHT = 800; // 3:4 portrait framing (strictly <= MAX_CLIENT_IMAGE_DIMENSION)
 const JPEG_QUALITY = 0.85;
 
 function cropDrawImage(
@@ -124,4 +125,3 @@ export function captureVideoFrameToMemoryPhoto(
     capturedAt: new Date().toISOString(),
   };
 }
-

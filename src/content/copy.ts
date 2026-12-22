@@ -111,14 +111,15 @@ export const PREVIEWS_COPY = {
     "Compare two illustrative previews based on your preferences, then check the in-person notes with your barber.",
   illustrativeBadge: "Illustrative preview",
   beardOnlyNote:
-    "Beard-only mock preview: your face shape, lighting, and skin tone are never altered.",
+    "Beard-only preview: edits aim to keep your face shape, lighting, and skin tone unchanged. Your 45° photo stays on-device as a barber reference.",
   loadingHeading: "Preparing your illustrative previews…",
   loadingBody:
-    "Applying your length, shape, and line cues in memory. No photos leave your device.",
+    "Applying your length, shape, and line cues. Photos are not stored on the server.",
   errorHeading: "Could not generate previews",
   errorBody:
     "Something interrupted preview generation. Your photos and preferences are still in memory.",
   retryButton: "Try again",
+  retryExhaustedNote: "Retry limit reached for this session. Please try again later.",
   simulateErrorLabel: "Test retry state",
   selectButton: "Use this option",
   selectedBadge: "Selected",

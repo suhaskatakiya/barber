@@ -78,6 +78,8 @@ export interface GeneratedBrief {
 }
 
 export interface AppState {
+  /** Ephemeral in-memory session ID used for server call-cap checks (never persisted). */
+  sessionId: string;
   region: RegionCode;
   regionIsManual: boolean;
   consent: ConsentState;
@@ -89,7 +91,9 @@ export interface AppState {
   preferences: BeardPreferences;
   previewStatus: PreviewStatus;
   previewError: string | null;
+  previewProvider: "mock" | "gemini";
+  previewCallsUsed: number;
+  previewRetriesUsed: number;
   previewOptions: PreviewOption[];
   selectedPreviewId: string | null;
 }
-

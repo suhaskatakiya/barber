@@ -55,4 +55,3 @@ export function getFeasibilityNote(
 
   return parts.join(" ");
 }
-
