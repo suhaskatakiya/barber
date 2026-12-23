@@ -9,11 +9,14 @@ import { PreviewCard } from "@/components/PreviewCard";
 import { PREVIEWS_COPY } from "@/content/copy";
 import {
   canRetryVariant,
+  computePreviewInputKey,
   createInitialSlots,
   createSlotsFromOptions,
   getAvailableOptions,
   getFailedVariants,
   getVariantLabel,
+  isRegularAllowanceExhausted,
+  isRegularCapErrorCode,
   isRetryLimitHit,
   PREVIEW_VARIANTS,
   setSlotError,
@@ -69,15 +72,22 @@ export default function PreviewsPage() {
   const initialTriggeredRef = useRef(false);
   const isMountedRef = useRef(true);
 
+  const { front, side } = state.photos;
+  const currentInputKey = computePreviewInputKey(front, state.preferences);
+  const allowanceExhausted = isRegularAllowanceExhausted({
+    provider: state.previewProvider,
+    callsUsed: state.previewCallsUsed,
+    retriesUsed: state.previewRetriesUsed,
+    quotaExhausted: state.previewQuotaExhausted,
+  });
+
   const [slots, setSlots] = useState<PreviewSlotsState>(() =>
-    state.previewOptions.length > 0
+    !state.previewsStale && state.previewOptions.length > 0
       ? createSlotsFromOptions(state.previewOptions)
       : createInitialSlots("idle")
   );
   const [retryingVariant, setRetryingVariant] = useState<PreviewVariant | null>(null);
   const [initialLoading, setInitialLoading] = useState(false);
-
-  const { front, side } = state.photos;
 
   const requestVariant = useCallback(
     async (
@@ -155,8 +165,10 @@ export default function PreviewsPage() {
       nextSlots: PreviewSlotsState,
       meta: {
         provider: "mock" | "gemini";
+        inputKey: string | null;
         callsUsed?: number;
         retriesUsed?: number;
+        quotaExhausted?: boolean;
         fallbackErrorMessage?: string;
       }
     ) => {
@@ -165,8 +177,10 @@ export default function PreviewsPage() {
         setPreviewsSuccess({
           options: available,
           provider: meta.provider,
+          inputKey: meta.inputKey,
           callsUsed: meta.callsUsed,
           retriesUsed: meta.retriesUsed,
+          quotaExhausted: meta.quotaExhausted,
         });
         return;
       }
@@ -180,8 +194,10 @@ export default function PreviewsPage() {
       setPreviewsError({
         message,
         provider: meta.provider,
+        inputKey: meta.inputKey,
         callsUsed: meta.callsUsed,
         retriesUsed: meta.retriesUsed,
+        quotaExhausted: meta.quotaExhausted,
       });
     },
     [setPreviewsSuccess, setPreviewsError]
@@ -204,6 +220,7 @@ export default function PreviewsPage() {
       let nextSlots = loadingSlots;
       let detectedProvider: "mock" | "gemini" = state.previewProvider;
       let latestUsage: PreviewUsage | undefined;
+      let hitRegularCap = state.previewQuotaExhausted;
       let lastErrorMessage = PREVIEWS_COPY.errorBody;
 
       // Initial generation sends up to 2 regular calls (Option A + Option B).
@@ -230,6 +247,9 @@ export default function PreviewsPage() {
           lastErrorMessage = reason?.message || PREVIEWS_COPY.errorBody;
           if (reason?.provider) detectedProvider = reason.provider;
           if (reason?.usage) latestUsage = reason.usage;
+          if (detectedProvider !== "mock" && isRegularCapErrorCode(reason?.code)) {
+            hitRegularCap = true;
+          }
           nextSlots = setSlotError(
             nextSlots,
             variant,
@@ -243,16 +263,20 @@ export default function PreviewsPage() {
       setInitialLoading(false);
       syncStoreFromSlots(nextSlots, {
         provider: detectedProvider,
+        inputKey: currentInputKey,
         callsUsed: latestUsage?.sessionCallsUsed,
         retriesUsed: latestUsage?.retriesUsed,
+        quotaExhausted: hitRegularCap,
         fallbackErrorMessage: lastErrorMessage,
       });
     },
     [
       front,
       side,
+      currentInputKey,
       requestVariant,
       state.previewProvider,
+      state.previewQuotaExhausted,
       setPreviewsLoading,
       syncStoreFromSlots,
     ]
@@ -261,12 +285,14 @@ export default function PreviewsPage() {
   const retrySingleVariant = useCallback(
     async (variant: PreviewVariant) => {
       if (!front || !side) return;
+      if (state.previewsStale) return;
       if (retryInFlightRef.current) return;
       if (
         !canRetryVariant(slots, variant, {
           provider: state.previewProvider,
           retriesUsed: state.previewRetriesUsed,
           retryInFlight: retryInFlightRef.current,
+          quotaExhausted: state.previewQuotaExhausted,
         })
       ) {
         return;
@@ -284,6 +310,7 @@ export default function PreviewsPage() {
       let detectedProvider: "mock" | "gemini" = state.previewProvider;
       let latestCallsUsed = state.previewCallsUsed;
       let latestRetriesUsed = state.previewRetriesUsed;
+      let hitRegularCap = state.previewQuotaExhausted;
       let lastErrorMessage = PREVIEWS_COPY.errorBody;
 
       try {
@@ -318,6 +345,9 @@ export default function PreviewsPage() {
           // Conservatively count a client-side timeout/network failure on a live retry.
           latestRetriesUsed = Math.max(latestRetriesUsed + 1, 1);
         }
+        if (detectedProvider !== "mock" && isRegularCapErrorCode(reason?.code)) {
+          hitRegularCap = true;
+        }
 
         nextSlots = setSlotError(
           nextSlots,
@@ -335,8 +365,10 @@ export default function PreviewsPage() {
       setSlots(nextSlots);
       syncStoreFromSlots(nextSlots, {
         provider: detectedProvider,
+        inputKey: currentInputKey,
         callsUsed: latestCallsUsed,
         retriesUsed: latestRetriesUsed,
+        quotaExhausted: hitRegularCap,
         fallbackErrorMessage: lastErrorMessage,
       });
     },
@@ -344,10 +376,13 @@ export default function PreviewsPage() {
       front,
       side,
       slots,
+      currentInputKey,
       requestVariant,
+      state.previewsStale,
       state.previewProvider,
       state.previewCallsUsed,
       state.previewRetriesUsed,
+      state.previewQuotaExhausted,
       syncStoreFromSlots,
     ]
   );
@@ -360,11 +395,17 @@ export default function PreviewsPage() {
   }, []);
 
   useEffect(() => {
-    if (front && side && state.previewStatus === "idle" && !initialTriggeredRef.current) {
+    if (
+      front &&
+      side &&
+      state.previewStatus === "idle" &&
+      !allowanceExhausted &&
+      !initialTriggeredRef.current
+    ) {
       initialTriggeredRef.current = true;
       void generateInitial({ simulateError: false });
     }
-  }, [front, side, state.previewStatus, generateInitial]);
+  }, [front, side, state.previewStatus, allowanceExhausted, generateInitial]);
 
   if (!front || !side) {
     return (
@@ -387,18 +428,27 @@ export default function PreviewsPage() {
     );
   }
 
-  const availableOptions = getAvailableOptions(slots);
-  const failedVariants = getFailedVariants(slots);
+  const availableOptions = state.previewsStale ? [] : getAvailableOptions(slots);
+  const failedVariants = state.previewsStale ? [] : getFailedVariants(slots);
   const hasPartialSuccess = availableOptions.length > 0 && failedVariants.length > 0;
   const retryLimitHit = isRetryLimitHit({
     provider: state.previewProvider,
     retriesUsed: state.previewRetriesUsed,
     slots,
+    quotaExhausted: state.previewQuotaExhausted,
   });
   const showOneRetryHint =
     state.previewProvider !== "mock" && failedVariants.length > 1 && !retryLimitHit;
   const allFailed =
-    !initialLoading && availableOptions.length === 0 && failedVariants.length > 0;
+    !initialLoading &&
+    !state.previewsStale &&
+    availableOptions.length === 0 &&
+    failedVariants.length > 0;
+  const showAllowanceExhaustedView =
+    !initialLoading &&
+    allowanceExhausted &&
+    (state.previewsStale ||
+      (availableOptions.length === 0 && failedVariants.length === 0));
 
   return (
     <AppShell>
@@ -433,7 +483,45 @@ export default function PreviewsPage() {
           </section>
         )}
 
-        {!initialLoading && (
+        {showAllowanceExhaustedView && (
+          <section
+            role="status"
+            aria-live="polite"
+            className="flex flex-col gap-4 rounded-2xl border border-warn-line bg-warn-soft p-5"
+          >
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-base font-semibold text-warn-ink">
+                {PREVIEWS_COPY.allowanceExhaustedHeading}
+              </h2>
+              <p className="text-xs leading-relaxed text-ink">
+                {PREVIEWS_COPY.allowanceExhaustedBody}
+              </p>
+              {state.previewsStale && (
+                <p className="text-xs font-medium text-warn-ink">
+                  {PREVIEWS_COPY.staleEditedNotice}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row-reverse">
+              <button
+                type="button"
+                onClick={() => router.push("/brief")}
+                className="min-h-[48px] flex-1 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition hover:bg-accent-hover"
+              >
+                {PREVIEWS_COPY.continueToBriefCta}
+              </button>
+              <Link
+                href="/preferences"
+                className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:bg-paper"
+              >
+                {PREVIEWS_COPY.back}
+              </Link>
+            </div>
+          </section>
+        )}
+
+        {!initialLoading && !showAllowanceExhaustedView && (
           <>
             {allFailed && (
               <div
@@ -496,6 +584,7 @@ export default function PreviewsPage() {
                     provider: state.previewProvider,
                     retriesUsed: state.previewRetriesUsed,
                     retryInFlight: retryingVariant !== null,
+                    quotaExhausted: state.previewQuotaExhausted,
                   });
 
                   return (
@@ -534,6 +623,24 @@ export default function PreviewsPage() {
                 return null;
               })}
             </div>
+
+            {allFailed && (
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">
+                <button
+                  type="button"
+                  onClick={() => router.push("/brief")}
+                  className="min-h-[48px] flex-1 rounded-xl border border-line-strong bg-surface px-5 text-sm font-semibold text-ink transition hover:bg-paper"
+                >
+                  {PREVIEWS_COPY.continueToBriefCta}
+                </button>
+                <Link
+                  href="/preferences"
+                  className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:bg-paper"
+                >
+                  {PREVIEWS_COPY.back}
+                </Link>
+              </div>
+            )}
 
             {availableOptions.length > 0 && (
               <>

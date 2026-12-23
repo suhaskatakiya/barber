@@ -1,4 +1,12 @@
-import type { PreviewOption, PreviewStatus, PreviewVariant } from "@/lib/types";
+import { getFeasibilityNote } from "@/lib/feasibility";
+import { MAX_SESSION_REGULAR_CALLS } from "@/lib/previewGuards";
+import type {
+  BeardPreferences,
+  CapturedPhoto,
+  PreviewOption,
+  PreviewStatus,
+  PreviewVariant,
+} from "@/lib/types";
 
 export const PREVIEW_VARIANTS: readonly PreviewVariant[] = ["primary", "softer"];
 
@@ -18,8 +26,86 @@ const CAP_ERROR_CODES = new Set([
   "daily_cap_exceeded",
 ]);
 
+const REGULAR_CAP_ERROR_CODES = new Set(["session_cap_exceeded", "daily_cap_exceeded"]);
+
 export function getVariantLabel(variant: PreviewVariant): string {
   return variant === "primary" ? "Option A" : "Option B";
+}
+
+/**
+ * Deterministic key covering only the inputs sent to the preview generator:
+ * the front photo identity and visual beard preferences (excluding the local
+ * 45° reference photo and upkeep-only text metadata).
+ */
+export function computePreviewInputKey(
+  frontPhoto: CapturedPhoto | null,
+  preferences: BeardPreferences
+): string | null {
+  if (!frontPhoto) {
+    return null;
+  }
+
+  const headSample = frontPhoto.dataUrl.slice(0, 64);
+  const tailSample = frontPhoto.dataUrl.slice(-64);
+  const frontId = `${frontPhoto.capturedAt}:${frontPhoto.width}x${frontPhoto.height}:${frontPhoto.dataUrl.length}:${headSample}:${tailSample}`;
+  const notesNormalized = preferences.notes.trim().slice(0, 300);
+
+  return JSON.stringify([
+    frontId,
+    preferences.length,
+    preferences.shape,
+    preferences.neckline,
+    preferences.cheekline,
+    notesNormalized,
+  ]);
+}
+
+/**
+ * Refreshes upkeep-dependent feasibility notes on existing valid previews
+ * without invalidating images or making an API call.
+ */
+export function refreshOptionsFeasibility(
+  options: PreviewOption[],
+  preferences: BeardPreferences
+): PreviewOption[] {
+  return options.map((option) => ({
+    ...option,
+    feasibilityNote: getFeasibilityNote(
+      {
+        ...preferences,
+        shape: option.guideOverlay.shape,
+        length: option.guideOverlay.length,
+        neckline: option.guideOverlay.neckline,
+        cheekline: option.guideOverlay.cheekline,
+      },
+      option.variant
+    ),
+  }));
+}
+
+export function getRegularCallsUsed(callsUsed: number, retriesUsed: number): number {
+  return Math.max(0, callsUsed - retriesUsed);
+}
+
+export function isRegularCapErrorCode(code: string | null | undefined): boolean {
+  return Boolean(code && REGULAR_CAP_ERROR_CODES.has(code));
+}
+
+export function isRegularAllowanceExhausted(params: {
+  provider: "mock" | "gemini";
+  callsUsed: number;
+  retriesUsed: number;
+  quotaExhausted: boolean;
+}): boolean {
+  if (params.provider === "mock") {
+    return false;
+  }
+  if (params.quotaExhausted) {
+    return true;
+  }
+  return (
+    getRegularCallsUsed(params.callsUsed, params.retriesUsed) >= MAX_SESSION_REGULAR_CALLS
+  );
 }
 
 export function createInitialSlots(status: PreviewStatus = "idle"): PreviewSlotsState {
@@ -129,9 +215,13 @@ export function isRetryLimitHit(params: {
   provider: "mock" | "gemini";
   retriesUsed: number;
   slots: PreviewSlotsState;
+  quotaExhausted?: boolean;
 }): boolean {
   if (params.provider === "mock") {
     return false;
+  }
+  if (params.quotaExhausted) {
+    return true;
   }
   if (params.retriesUsed >= 1) {
     return true;
@@ -152,6 +242,7 @@ export function canRetryVariant(
     provider: "mock" | "gemini";
     retriesUsed: number;
     retryInFlight: boolean;
+    quotaExhausted?: boolean;
   }
 ): boolean {
   if (params.retryInFlight) {
@@ -164,6 +255,7 @@ export function canRetryVariant(
     provider: params.provider,
     retriesUsed: params.retriesUsed,
     slots,
+    quotaExhausted: params.quotaExhausted,
   });
 }
 

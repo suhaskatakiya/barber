@@ -8,6 +8,7 @@ A mobile-first web app for people switching barbers: capture face photos on-devi
 - **Privacy-first Phase 1:** Photos are cropped and re-encoded on-device (stripping EXIF metadata) and kept strictly in memory — no uploads, no browser storage, instant deletion.
 - **No scoring, no medical advice:** Every preview is labeled `"Illustrative preview"` with an in-person barber checklist.
 - **Zero-secret local run:** Supabase and real AI image providers are optional; defaults to an in-memory mock provider.
+- **Session quota & editing consistency:** In live provider mode, `sessionId`, call counters, and retry limits (`2` initial previews + `1` retry = `3` hard max/session) persist across photo edits, preference edits, **Delete my photos**, and **Start over**. Replacing the 45° reference photo or changing only upkeep preserves valid previews; changing the front photo or visual beard settings marks old previews stale so they are never shown as matching the new edits.
 
 ## Prerequisites
 

@@ -214,4 +214,184 @@ test.describe("BeardBrief full mobile flow", () => {
     ).toHaveCount(0);
     expect(retryRequests).toEqual([{ optionVariant: "softer", isRetry: true }]);
   });
+
+  test("preserves session limits across edits after success and Start over without showing stale previews", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    let apiCallCount = 0;
+    const seenSessionIds = new Set<string>();
+
+    await page.route("**/api/preview", async (route) => {
+      apiCallCount += 1;
+      const body = route.request().postDataJSON() as {
+        sessionId: string;
+        optionVariant: "primary" | "softer";
+        frontPhoto: { dataUrl: string };
+      };
+      seenSessionIds.add(body.sessionId);
+
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          provider: "gemini",
+          option: {
+            id: body.optionVariant === "primary" ? "option-a" : "option-b",
+            variant: body.optionVariant,
+            title:
+              body.optionVariant === "primary"
+                ? "Option A: Short · Rounded"
+                : "Option B: Short · Full natural (softer edges)",
+            summary: "Edited preview",
+            illustrativeLabel: "Illustrative preview",
+            frontImageUrl: body.frontPhoto.dataUrl,
+            guideOverlay: {
+              shape: body.optionVariant === "primary" ? "rounded" : "full-natural",
+              length: "short",
+              neckline: "two-finger-above-adams-apple",
+              cheekline: "soft-clean",
+            },
+            feasibilityNote: "Practical option.",
+            checkInPersonItems: ["Density"],
+            source: "remote",
+          },
+          usage: {
+            sessionCallsUsed: 2,
+            maxSessionCalls: 3,
+            retriesUsed: 0,
+            retriesRemaining: 1,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/start");
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+    await expect(page).toHaveURL(/\/preferences$/, { timeout: 15000 });
+    await page.getByRole("button", { name: "Generate previews" }).click();
+
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+    expect(apiCallCount).toBe(2);
+
+    // Edit visual preference after success -> allowance notice appears, no stale previews or extra calls
+    await page.getByRole("link", { name: "Back to preferences" }).click();
+    await expect(page).toHaveURL(/\/preferences$/, { timeout: 15000 });
+    await expect(page.getByText(/Preview allowance used for this session/)).toBeVisible();
+    await page.getByRole("radio", { name: /Long/ }).check();
+    await page.getByRole("button", { name: "Continue to previews" }).click();
+
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: "Preview allowance used for this session" })
+    ).toBeVisible();
+    await expect(page.getByText(/Previous previews are hidden/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toHaveCount(0);
+    expect(apiCallCount).toBe(2);
+
+    // Brief reflects latest Long preference and omits stale Short preview image
+    await page.getByRole("button", { name: "Continue to printable brief" }).click();
+    await expect(page).toHaveURL(/\/brief$/, { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: /Long Rounded Beard/ })).toBeVisible();
+    await expect(page.getByText(/Preview image omitted/)).toBeVisible();
+    await expect(page.locator("article img")).toHaveCount(0);
+
+    // Start over must preserve the exhausted session limit and never fire new calls
+    await page.getByRole("button", { name: "Start over" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByRole("link", { name: "Start my brief" }).click();
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await expect(page.getByText(/Preview allowance used for this session/)).toBeVisible();
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+    await page.getByRole("button", { name: "Continue to previews" }).click();
+
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: "Preview allowance used for this session" })
+    ).toBeVisible();
+    expect(apiCallCount).toBe(2);
+    expect(seenSessionIds.size).toBe(1);
+  });
+
+  test("preserves exhausted limits when editing preferences after failed generation", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    let apiCallCount = 0;
+
+    await page.route("**/api/preview", async (route) => {
+      apiCallCount += 1;
+      await route.fulfill({
+        status: 502,
+        contentType: "application/json",
+        body: JSON.stringify({
+          provider: "gemini",
+          error: {
+            code: "provider_error",
+            message: "Upstream error.",
+          },
+          usage: {
+            sessionCallsUsed: 2,
+            maxSessionCalls: 3,
+            retriesUsed: 0,
+            retriesRemaining: 1,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/start");
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+    await page.getByRole("button", { name: "Generate previews" }).click();
+
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: "Option A could not be generated" })
+    ).toBeVisible();
+    expect(apiCallCount).toBe(2);
+
+    // Edit preferences after failed generation -> no silent quota reset or extra 429 calls
+    await page.getByRole("link", { name: "Back to preferences" }).click();
+    await expect(page.getByText(/Preview allowance used for this session/)).toBeVisible();
+    await page.getByRole("radio", { name: /Medium/ }).check();
+    await page.getByRole("button", { name: "Continue to previews" }).click();
+
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: "Preview allowance used for this session" })
+    ).toBeVisible();
+    expect(apiCallCount).toBe(2);
+
+    await page.getByRole("button", { name: "Continue to printable brief" }).click();
+    await expect(page).toHaveURL(/\/brief$/, { timeout: 15000 });
+    await expect(
+      page.getByRole("heading", { name: /Medium Rounded Beard/ })
+    ).toBeVisible();
+  });
 });

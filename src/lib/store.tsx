@@ -11,6 +11,7 @@ import {
 import { DEFAULT_REGION, type RegionCode } from "@/config/regions";
 import { PREFERENCES_COPY } from "@/content/copy";
 import { DEFAULT_PREFERENCES } from "@/lib/brief";
+import { computePreviewInputKey, refreshOptionsFeasibility } from "@/lib/previewFlow";
 import { detectRegionFromLocales, getBrowserLocales } from "@/lib/region";
 import type {
   AppState,
@@ -28,7 +29,7 @@ function createEphemeralSessionId(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-type Action =
+export type AppAction =
   | { type: "SET_REGION_AUTO"; region: RegionCode }
   | { type: "SET_REGION_MANUAL"; region: RegionCode }
   | { type: "SET_CONSENT"; patch: Partial<ConsentState> }
@@ -40,20 +41,24 @@ type Action =
       type: "SET_PREVIEWS_SUCCESS";
       options: PreviewOption[];
       provider: "mock" | "gemini";
+      inputKey: string | null;
       callsUsed?: number;
       retriesUsed?: number;
+      quotaExhausted?: boolean;
     }
   | {
       type: "SET_PREVIEWS_ERROR";
       message: string;
       provider?: "mock" | "gemini";
+      inputKey?: string | null;
       callsUsed?: number;
       retriesUsed?: number;
+      quotaExhausted?: boolean;
     }
   | { type: "SELECT_PREVIEW"; id: string }
   | { type: "RESET_ALL" };
 
-function createInitialState(): AppState {
+export function createInitialState(): AppState {
   return {
     sessionId: createEphemeralSessionId(),
     region: DEFAULT_REGION,
@@ -74,12 +79,52 @@ function createInitialState(): AppState {
     previewProvider: "mock",
     previewCallsUsed: 0,
     previewRetriesUsed: 0,
+    previewQuotaExhausted: false,
+    previewInputKey: null,
+    previewsStale: false,
     previewOptions: [],
     selectedPreviewId: null,
   };
 }
 
-function appReducer(state: AppState, action: Action): AppState {
+function reconcilePreviewFreshness(
+  state: AppState,
+  nextFront: CapturedPhoto | null,
+  nextPreferences: BeardPreferences
+): Pick<AppState, "previewStatus" | "previewError" | "previewsStale"> {
+  const hasGeneratedState =
+    state.previewOptions.length > 0 || state.previewStatus === "error";
+
+  if (!hasGeneratedState || !state.previewInputKey) {
+    return {
+      previewStatus: state.previewStatus,
+      previewError: state.previewError,
+      previewsStale: false,
+    };
+  }
+
+  const nextKey = computePreviewInputKey(nextFront, nextPreferences);
+  const matches = Boolean(nextKey && nextKey === state.previewInputKey);
+
+  if (matches) {
+    // Inputs match the last preview attempt again — restore valid previews/status.
+    return {
+      previewStatus: state.previewOptions.length > 0 ? "success" : "error",
+      previewError: state.previewError,
+      previewsStale: false,
+    };
+  }
+
+  // Front photo or visual preferences changed — mark previews stale without
+  // resetting sessionId, call counters, or retry counters.
+  return {
+    previewStatus: "idle",
+    previewError: null,
+    previewsStale: true,
+  };
+}
+
+export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "SET_REGION_AUTO":
       if (state.regionIsManual) return state;
@@ -94,27 +139,51 @@ function appReducer(state: AppState, action: Action): AppState {
         consent: { ...state.consent, ...action.patch },
       };
 
-    case "SET_PHOTO":
-      return {
-        ...state,
-        photos: {
-          ...state.photos,
-          [action.angle]: action.photo,
-        },
-        photosDeletedNotice: false,
-        previewStatus: "idle",
-        previewError: null,
-        previewOptions: [],
-        selectedPreviewId: null,
+    case "SET_PHOTO": {
+      const nextPhotos = {
+        ...state.photos,
+        [action.angle]: action.photo,
       };
 
+      // The 45° side photo is kept strictly on-device as barber reference and is never
+      // sent to the provider — attach it locally without invalidating valid previews.
+      if (action.angle === "side") {
+        return {
+          ...state,
+          photos: nextPhotos,
+          photosDeletedNotice: false,
+          previewOptions: state.previewOptions.map((option) => ({
+            ...option,
+            sideImageUrl: action.photo.dataUrl,
+          })),
+        };
+      }
+
+      // Replacing the front photo uses the same consistency/freshness check as preferences.
+      const freshness = reconcilePreviewFreshness(
+        state,
+        nextPhotos.front,
+        state.preferences
+      );
+
+      return {
+        ...state,
+        photos: nextPhotos,
+        photosDeletedNotice: false,
+        ...freshness,
+      };
+    }
+
     case "DELETE_PHOTOS":
+      // Deleting photos wipes all photo & preview data but preserves sessionId and quotas.
       return {
         ...state,
         photos: { front: null, side: null },
         photosDeletedNotice: true,
         previewStatus: "idle",
         previewError: null,
+        previewInputKey: null,
+        previewsStale: false,
         previewOptions: [],
         selectedPreviewId: null,
       };
@@ -125,17 +194,29 @@ function appReducer(state: AppState, action: Action): AppState {
           ? action.patch.notes.slice(0, PREFERENCES_COPY.maxNotesChars)
           : state.preferences.notes;
 
+      const nextPreferences: BeardPreferences = {
+        ...state.preferences,
+        ...action.patch,
+        notes: nextNotes,
+      };
+
+      const freshness = reconcilePreviewFreshness(
+        state,
+        state.photos.front,
+        nextPreferences
+      );
+
+      // Refresh upkeep-dependent feasibility notes cleanly when existing previews stay valid.
+      const nextOptions =
+        state.previewOptions.length > 0 && !freshness.previewsStale
+          ? refreshOptionsFeasibility(state.previewOptions, nextPreferences)
+          : state.previewOptions;
+
       return {
         ...state,
-        preferences: {
-          ...state.preferences,
-          ...action.patch,
-          notes: nextNotes,
-        },
-        previewStatus: "idle",
-        previewError: null,
-        previewOptions: [],
-        selectedPreviewId: null,
+        preferences: nextPreferences,
+        previewOptions: nextOptions,
+        ...freshness,
       };
     }
 
@@ -152,8 +233,11 @@ function appReducer(state: AppState, action: Action): AppState {
         previewStatus: "success",
         previewError: null,
         previewProvider: action.provider,
+        previewInputKey: action.inputKey,
+        previewsStale: false,
         previewCallsUsed: action.callsUsed ?? state.previewCallsUsed,
         previewRetriesUsed: action.retriesUsed ?? state.previewRetriesUsed,
+        previewQuotaExhausted: action.quotaExhausted ?? state.previewQuotaExhausted,
         previewOptions: action.options,
         selectedPreviewId:
           state.selectedPreviewId &&
@@ -168,19 +252,30 @@ function appReducer(state: AppState, action: Action): AppState {
         previewStatus: "error",
         previewError: action.message,
         previewProvider: action.provider ?? state.previewProvider,
+        previewInputKey:
+          action.inputKey !== undefined ? action.inputKey : state.previewInputKey,
+        previewsStale: false,
         previewCallsUsed: action.callsUsed ?? state.previewCallsUsed,
         previewRetriesUsed: action.retriesUsed ?? state.previewRetriesUsed,
+        previewQuotaExhausted: action.quotaExhausted ?? state.previewQuotaExhausted,
       };
 
     case "SELECT_PREVIEW":
       return { ...state, selectedPreviewId: action.id };
 
     case "RESET_ALL": {
+      // Clear user data & previews, but preserve sessionId and quota counters so
+      // clicking "Start over" can never bypass backend session limits.
       const fresh = createInitialState();
       return {
         ...fresh,
+        sessionId: state.sessionId,
         region: state.region,
         regionIsManual: state.regionIsManual,
+        previewProvider: state.previewProvider,
+        previewCallsUsed: state.previewCallsUsed,
+        previewRetriesUsed: state.previewRetriesUsed,
+        previewQuotaExhausted: state.previewQuotaExhausted,
       };
     }
 
@@ -200,14 +295,18 @@ interface StoreContextValue {
   setPreviewsSuccess: (payload: {
     options: PreviewOption[];
     provider: "mock" | "gemini";
+    inputKey: string | null;
     callsUsed?: number;
     retriesUsed?: number;
+    quotaExhausted?: boolean;
   }) => void;
   setPreviewsError: (payload: {
     message: string;
     provider?: "mock" | "gemini";
+    inputKey?: string | null;
     callsUsed?: number;
     retriesUsed?: number;
+    quotaExhausted?: boolean;
   }) => void;
   selectPreview: (id: string) => void;
   resetAll: () => void;

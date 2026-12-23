@@ -94,6 +94,11 @@ export interface AppState {
   previewProvider: "mock" | "gemini";
   previewCallsUsed: number;
   previewRetriesUsed: number;
+  previewQuotaExhausted: boolean;
+  /** Key identifying the front photo + visual preferences that generated previewOptions. */
+  previewInputKey: string | null;
+  /** True when current front photo or visual preferences no longer match previewOptions. */
+  previewsStale: boolean;
   previewOptions: PreviewOption[];
   selectedPreviewId: string | null;
 }

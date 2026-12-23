@@ -14,10 +14,11 @@ export default function BriefPage() {
   const router = useRouter();
   const { state, deletePhotos, resetAll } = useAppStore();
 
-  const selectedPreview =
-    state.previewOptions.find((opt) => opt.id === state.selectedPreviewId) ??
-    state.previewOptions[0] ??
-    null;
+  const selectedPreview = state.previewsStale
+    ? null
+    : (state.previewOptions.find((opt) => opt.id === state.selectedPreviewId) ??
+      state.previewOptions[0] ??
+      null);
 
   const hasContent = Boolean(
     selectedPreview || (state.photos.front && state.photos.side)
@@ -100,7 +101,7 @@ export default function BriefPage() {
             <p className="text-xs text-ink-muted">{BRIEF_COPY.subtitle}</p>
           </header>
 
-          {selectedPreview && (
+          {selectedPreview ? (
             <section
               aria-label={selectedPreview.title}
               className="print-avoid-break flex flex-col gap-2"
@@ -115,6 +116,16 @@ export default function BriefPage() {
               </div>
               <BeardPreviewVisual option={selectedPreview} compact />
             </section>
+          ) : (
+            state.previewsStale && (
+              <p
+                role="status"
+                aria-live="polite"
+                className="print-avoid-break rounded-xl border border-warn-line bg-warn-soft px-3.5 py-2.5 text-xs leading-relaxed text-warn-ink"
+              >
+                {BRIEF_COPY.stalePreviewOmittedNote}
+              </p>
+            )
           )}
 
           <section

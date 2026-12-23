@@ -6,6 +6,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { PhotoCaptureCard } from "@/components/PhotoCaptureCard";
 import { CAPTURE_COPY } from "@/content/copy";
+import { isRegularAllowanceExhausted } from "@/lib/previewFlow";
 import { useAppStore } from "@/lib/store";
 
 export default function CapturePage() {
@@ -16,6 +17,12 @@ export default function CapturePage() {
   const hasFront = Boolean(state.photos.front);
   const hasSide = Boolean(state.photos.side);
   const hasAnyPhoto = hasFront || hasSide;
+  const allowanceExhausted = isRegularAllowanceExhausted({
+    provider: state.previewProvider,
+    callsUsed: state.previewCallsUsed,
+    retriesUsed: state.previewRetriesUsed,
+    quotaExhausted: state.previewQuotaExhausted,
+  });
 
   function handleContinue() {
     if (!hasFront || !hasSide) {
@@ -51,6 +58,16 @@ export default function CapturePage() {
             className="rounded-xl border border-accent/25 bg-accent-soft px-3.5 py-2.5 text-xs font-medium text-accent"
           >
             {CAPTURE_COPY.deletedNotice}
+          </p>
+        )}
+
+        {allowanceExhausted && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-warn-line bg-warn-soft px-3.5 py-2.5 text-xs leading-relaxed text-warn-ink"
+          >
+            {CAPTURE_COPY.allowanceExhaustedNotice}
           </p>
         )}
 

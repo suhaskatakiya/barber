@@ -12,6 +12,7 @@ import {
   UPKEEP_OPTIONS,
   type TermOption,
 } from "@/content/terminology";
+import { isRegularAllowanceExhausted } from "@/lib/previewFlow";
 import { useAppStore } from "@/lib/store";
 
 function OptionGroup<T extends string>({
@@ -72,6 +73,12 @@ export default function PreferencesPage() {
   const { preferences } = state;
 
   const remaining = PREFERENCES_COPY.maxNotesChars - preferences.notes.length;
+  const allowanceExhausted = isRegularAllowanceExhausted({
+    provider: state.previewProvider,
+    callsUsed: state.previewCallsUsed,
+    retriesUsed: state.previewRetriesUsed,
+    quotaExhausted: state.previewQuotaExhausted,
+  });
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,6 +95,15 @@ export default function PreferencesPage() {
           <p className="text-sm leading-relaxed text-ink-muted">
             {PREFERENCES_COPY.intro}
           </p>
+          {allowanceExhausted && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-warn-line bg-warn-soft px-3.5 py-2.5 text-xs leading-relaxed text-warn-ink"
+            >
+              {PREFERENCES_COPY.allowanceExhaustedNotice}
+            </p>
+          )}
         </header>
 
         <OptionGroup
@@ -163,7 +179,9 @@ export default function PreferencesPage() {
             type="submit"
             className="min-h-[48px] flex-1 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition hover:bg-accent-hover"
           >
-            {PREFERENCES_COPY.cta}
+            {allowanceExhausted
+              ? PREFERENCES_COPY.ctaAllowanceUsed
+              : PREFERENCES_COPY.cta}
           </button>
           <Link
             href="/capture"

@@ -82,6 +82,8 @@ export const CAPTURE_COPY = {
   croppedBadge: "EXIF stripped · In memory",
   deleteButton: "Delete my photos",
   deletedNotice: "All photos and generated previews were deleted from memory.",
+  allowanceExhaustedNotice:
+    "Preview allowance used for this session (2 initial previews + 1 retry max). Replacing the 45° reference photo keeps existing previews valid; replacing your front photo updates your brief only.",
   requireBothError: "Please add both a front photo and a 45° side photo to continue.",
   cta: "Continue to preferences",
   back: "Back",
@@ -101,7 +103,10 @@ export const PREFERENCES_COPY = {
     "Example: Keep the mustache off my upper lip. Leave slightly more fullness on the chin.",
   notesHint: "Plain grooming notes only (no medical or skin requests).",
   maxNotesChars: 300,
+  allowanceExhaustedNotice:
+    "Preview allowance used for this session (2 initial previews + 1 retry max). Changes here will still update your printable barber brief, without generating new AI previews.",
   cta: "Generate previews",
+  ctaAllowanceUsed: "Continue to previews",
   back: "Back",
 };
 
@@ -127,6 +132,12 @@ export const PREVIEWS_COPY = {
   retryingLabel: "Retrying…",
   failedOptionHeading: (label: string) => `${label} could not be generated`,
   retryExhaustedNote: "Retry limit reached for this session. Please try again later.",
+  allowanceExhaustedHeading: "Preview allowance used for this session",
+  allowanceExhaustedBody:
+    "You have used this session's preview allowance (up to 2 initial previews plus 1 retry). Your latest photo and preference edits are saved in memory for your printable barber brief.",
+  staleEditedNotice:
+    "Previous previews are hidden because you changed your front photo or preferences after generating them.",
+  continueToBriefCta: "Continue to printable brief",
   simulateErrorLabel: "Test retry state",
   selectButton: "Use this option",
   selectedBadge: "Selected",
@@ -147,6 +158,8 @@ export const BRIEF_COPY = {
   termsHeading: "Selected terms",
   notesHeading: "Your notes",
   noNotes: "No extra notes added.",
+  stalePreviewOmittedNote:
+    "Preview image omitted because your front photo or beard settings changed after previews were generated. The instructions below reflect your latest choices.",
   checkInPersonHeading: "Check in person before cutting",
   disclaimer:
     "Illustrative preview only — not a guarantee of final density or growth. No attractiveness ratings or medical advice included.",
