@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { handlePreviewPost } from "@/app/api/preview/route";
+import { handlePreviewPost } from "@/lib/previewHandler";
 import { DEFAULT_PREFERENCES } from "@/lib/brief";
 import { PreviewGuardStore } from "@/lib/previewGuards";
 
@@ -221,6 +221,7 @@ describe("POST /api/preview route", () => {
     const files = collectFiles(srcRoot);
     const serverOnlyPaths = [
       path.join("src", "app", "api"),
+      path.join("src", "lib", "previewHandler.ts"),
       path.join("src", "lib", "imageProvider", "server.ts"),
       path.join("src", "lib", "imageProvider", "gemini.ts"),
       path.join("src", "lib", "__tests__"),
