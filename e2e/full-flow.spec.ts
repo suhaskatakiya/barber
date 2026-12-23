@@ -5,7 +5,7 @@ const frontFixture = path.join(__dirname, "fixtures", "sample-front.png");
 const sideFixture = path.join(__dirname, "fixtures", "sample-side.png");
 
 test.describe("BeardBrief full mobile flow", () => {
-  test("completes landing to printable brief, verifies retry state, and clears photos on delete/refresh", async ({
+  test("completes landing to printable brief, verifies per-option retry state, and clears photos on delete/refresh", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -65,7 +65,7 @@ test.describe("BeardBrief full mobile flow", () => {
     await page.getByLabel("Extra notes for your barber").fill("Keep mustache off lip.");
     await page.getByRole("button", { name: "Generate previews" }).click();
 
-    // 5. Previews: verify two labeled illustrative options + error/retry flow
+    // 5. Previews: verify two labeled illustrative options + individual retry flow
     await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
     await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: /Option B:/ })).toBeVisible();
@@ -76,13 +76,40 @@ test.describe("BeardBrief full mobile flow", () => {
     const previewsText = (await page.locator("main").innerText()).toLowerCase();
     expect(previewsText).not.toMatch(/attractiveness|\/10|star rating|best match/);
 
-    // Verify error + retry state
+    // Trigger simulated failure for both options
     await page.getByRole("button", { name: "Test retry state" }).click();
-    await expect(page.locator("main").getByRole("alert")).toContainText(
-      "Could not generate previews"
-    );
-    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      page.locator("main").getByText("Could not generate previews")
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Option A could not be generated" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Option B could not be generated" })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry Option A" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry Option B" })).toBeVisible();
+
+    // Retry Option A only -> partial success keeps Option A usable while Option B stays failed
+    await page.getByRole("button", { name: "Retry Option A" }).click();
     await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+    await expect(
+      page.locator("main").getByText(/One preview loaded successfully/)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Option B could not be generated" })
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry Option B" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "View printable brief" })
+    ).toBeEnabled();
+
+    // Retry Option B individually -> both options restored
+    await page.getByRole("button", { name: "Retry Option B" }).click();
+    await expect(page.getByRole("heading", { name: /Option B:/ })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /could not be generated/ })
+    ).toHaveCount(0);
 
     // Select Option B and proceed to printable brief
     await page.getByRole("button", { name: "Use this option" }).click();
@@ -108,5 +135,83 @@ test.describe("BeardBrief full mobile flow", () => {
     await expect(page.getByText("EXIF stripped · In memory")).toHaveCount(0);
     await page.goto("/brief");
     await expect(page.getByRole("heading", { name: "No brief ready yet" })).toBeVisible();
+  });
+
+  test("preserves Option A on initial partial success and sends one retry for Option B", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    const retryRequests: Array<{ optionVariant?: string; isRetry?: boolean }> = [];
+    let failedInitialB = false;
+
+    await page.route("**/api/preview", async (route) => {
+      const body = route.request().postDataJSON() as {
+        optionVariant?: string;
+        isRetry?: boolean;
+      };
+
+      if (body.isRetry) {
+        retryRequests.push({
+          optionVariant: body.optionVariant,
+          isRetry: body.isRetry,
+        });
+      }
+
+      if (body.optionVariant === "softer" && !body.isRetry && !failedInitialB) {
+        failedInitialB = true;
+        await route.fulfill({
+          status: 502,
+          contentType: "application/json",
+          body: JSON.stringify({
+            provider: "mock",
+            error: {
+              code: "provider_error",
+              message: "Simulated Option B outage.",
+            },
+          }),
+        });
+        return;
+      }
+
+      await route.continue();
+    });
+
+    await page.goto("/start");
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+
+    await expect(page).toHaveURL(/\/preferences$/, { timeout: 15000 });
+    await page.getByRole("button", { name: "Generate previews" }).click();
+
+    // Partial success on initial load: Option A preserved, Option B failed
+    await expect(page).toHaveURL(/\/previews$/, { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+    await expect(
+      page.locator("main").getByText(/One preview loaded successfully/)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Option B could not be generated" })
+    ).toBeVisible();
+    await expect(page.getByText("Simulated Option B outage.")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "View printable brief" })
+    ).toBeEnabled();
+
+    // Retry Option B sends exactly one retry call for "softer"
+    await page.getByRole("button", { name: "Retry Option B" }).click();
+    await expect(page.getByRole("heading", { name: /Option B:/ })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /could not be generated/ })
+    ).toHaveCount(0);
+    expect(retryRequests).toEqual([{ optionVariant: "softer", isRetry: true }]);
   });
 });

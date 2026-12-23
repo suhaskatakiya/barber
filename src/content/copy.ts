@@ -118,7 +118,14 @@ export const PREVIEWS_COPY = {
   errorHeading: "Could not generate previews",
   errorBody:
     "Something interrupted preview generation. Your photos and preferences are still in memory.",
+  partialErrorNotice:
+    "One preview loaded successfully and is ready to use. You can retry the failed preview or continue with the available option.",
+  oneRetryHint:
+    "You have 1 retry available for this session — choose which option to retry.",
   retryButton: "Try again",
+  retryOptionLabel: (label: string) => `Retry ${label}`,
+  retryingLabel: "Retrying…",
+  failedOptionHeading: (label: string) => `${label} could not be generated`,
   retryExhaustedNote: "Retry limit reached for this session. Please try again later.",
   simulateErrorLabel: "Test retry state",
   selectButton: "Use this option",

@@ -216,6 +216,81 @@ describe("POST /api/preview route", () => {
     expect((await emptyRes.json()).error.code).toBe("empty_result");
   });
 
+  it("enforces 2 initial failed calls + 1 successful retry, rejecting a second retry with 429", async () => {
+    const store = new PreviewGuardStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+
+    const failFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({}), { status: 503 }));
+
+    const [resA, resB] = await Promise.all([
+      handlePreviewPost(
+        makeRequest(
+          validBody({ sessionId: "sess_retry_once", optionVariant: "primary" })
+        ),
+        { env, guardStore: store, fetchImpl: failFetch }
+      ),
+      handlePreviewPost(
+        makeRequest(validBody({ sessionId: "sess_retry_once", optionVariant: "softer" })),
+        { env, guardStore: store, fetchImpl: failFetch }
+      ),
+    ]);
+
+    expect(resA.status).toBe(502);
+    expect(resB.status).toBe(502);
+
+    const successFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ inlineData: { mimeType: "image/png", data: EDITED_B64 } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const [retry1, retry2] = await Promise.all([
+      handlePreviewPost(
+        makeRequest(
+          validBody({
+            sessionId: "sess_retry_once",
+            optionVariant: "primary",
+            isRetry: true,
+          })
+        ),
+        { env, guardStore: store, fetchImpl: successFetch }
+      ),
+      handlePreviewPost(
+        makeRequest(
+          validBody({
+            sessionId: "sess_retry_once",
+            optionVariant: "softer",
+            isRetry: true,
+          })
+        ),
+        { env, guardStore: store, fetchImpl: successFetch }
+      ),
+    ]);
+
+    const statuses = [retry1.status, retry2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 429]);
+
+    const blockedBody = retry1.status === 429 ? await retry1.json() : await retry2.json();
+    expect(blockedBody.error.code).toBe("session_cap_exceeded");
+    expect(blockedBody.usage.sessionCallsUsed).toBe(3);
+    expect(blockedBody.usage.retriesRemaining).toBe(0);
+    // Underlying Gemini endpoint was called exactly 3 times (2 initial + 1 retry).
+    expect(failFetch).toHaveBeenCalledTimes(2);
+    expect(successFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("never references GEMINI_API_KEY in client components or client-side modules", () => {
     const srcRoot = path.join(process.cwd(), "src");
     const files = collectFiles(srcRoot);

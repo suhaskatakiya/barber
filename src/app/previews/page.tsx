@@ -7,18 +7,34 @@ import { AppShell } from "@/components/AppShell";
 import { CheckInPersonList } from "@/components/CheckInPersonList";
 import { PreviewCard } from "@/components/PreviewCard";
 import { PREVIEWS_COPY } from "@/content/copy";
+import {
+  canRetryVariant,
+  createInitialSlots,
+  createSlotsFromOptions,
+  getAvailableOptions,
+  getFailedVariants,
+  getVariantLabel,
+  isRetryLimitHit,
+  PREVIEW_VARIANTS,
+  setSlotError,
+  setSlotLoading,
+  setSlotSuccess,
+  type PreviewSlotsState,
+} from "@/lib/previewFlow";
 import { useAppStore } from "@/lib/store";
 import type { PreviewOption, PreviewVariant } from "@/lib/types";
+
+interface PreviewUsage {
+  sessionCallsUsed: number;
+  maxSessionCalls: number;
+  retriesUsed: number;
+  retriesRemaining: number;
+}
 
 interface PreviewApiSuccess {
   provider: "mock" | "gemini";
   option: Omit<PreviewOption, "sideImageUrl">;
-  usage?: {
-    sessionCallsUsed: number;
-    maxSessionCalls: number;
-    retriesUsed: number;
-    retriesRemaining: number;
-  };
+  usage?: PreviewUsage;
 }
 
 interface PreviewApiFailure {
@@ -27,12 +43,13 @@ interface PreviewApiFailure {
     code?: string;
     message?: string;
   };
-  usage?: {
-    sessionCallsUsed: number;
-    maxSessionCalls: number;
-    retriesUsed: number;
-    retriesRemaining: number;
-  };
+  usage?: PreviewUsage;
+}
+
+interface PreviewRequestError extends Error {
+  code?: string;
+  provider?: "mock" | "gemini";
+  usage?: PreviewUsage;
 }
 
 const CLIENT_REQUEST_TIMEOUT_MS = 32_000;
@@ -48,10 +65,17 @@ export default function PreviewsPage() {
   } = useAppStore();
 
   const requestCounterRef = useRef(0);
-  const [cachedOptions, setCachedOptions] = useState<
-    Partial<Record<PreviewVariant, PreviewOption>>
-  >({});
-  const [failedVariants, setFailedVariants] = useState<PreviewVariant[]>([]);
+  const retryInFlightRef = useRef(false);
+  const initialTriggeredRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  const [slots, setSlots] = useState<PreviewSlotsState>(() =>
+    state.previewOptions.length > 0
+      ? createSlotsFromOptions(state.previewOptions)
+      : createInitialSlots("idle")
+  );
+  const [retryingVariant, setRetryingVariant] = useState<PreviewVariant | null>(null);
+  const [initialLoading, setInitialLoading] = useState(false);
 
   const { front, side } = state.photos;
 
@@ -92,12 +116,14 @@ export default function PreviewsPage() {
           }),
         });
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          throw new Error(
-            "Preview generation timed out after 30 seconds. Please try again."
-          );
-        }
-        throw new Error(PREVIEWS_COPY.errorBody);
+        const error = new Error(
+          err instanceof Error && err.name === "AbortError"
+            ? "Preview generation timed out after 30 seconds. Please try again."
+            : PREVIEWS_COPY.errorBody
+        ) as PreviewRequestError;
+        error.code =
+          err instanceof Error && err.name === "AbortError" ? "timeout" : undefined;
+        throw error;
       } finally {
         clearTimeout(timer);
       }
@@ -112,10 +138,8 @@ export default function PreviewsPage() {
       if (!response.ok || !payload.option) {
         const err = new Error(
           payload.error?.message || PREVIEWS_COPY.errorBody
-        ) as Error & {
-          provider?: "mock" | "gemini";
-          usage?: PreviewApiFailure["usage"];
-        };
+        ) as PreviewRequestError;
+        err.code = payload.error?.code;
         err.provider = payload.provider;
         err.usage = payload.usage;
         throw err;
@@ -126,99 +150,221 @@ export default function PreviewsPage() {
     [front, state.sessionId, state.consent, state.preferences]
   );
 
-  const generate = useCallback(
-    async (opts: { simulateError?: boolean; isRetry?: boolean } = {}) => {
-      if (!front || !side) return;
-      const simulateError = opts.simulateError === true;
-      const isRetry = opts.isRetry === true;
-
-      const requestId = ++requestCounterRef.current;
-      setPreviewsLoading();
-
-      const variantsToFetch: PreviewVariant[] =
-        isRetry && failedVariants.length > 0 ? failedVariants : ["primary", "softer"];
-
-      const workingOptions: Partial<Record<PreviewVariant, PreviewOption>> = isRetry
-        ? { ...cachedOptions }
-        : {};
-      const nextFailed: PreviewVariant[] = [];
-      let detectedProvider: "mock" | "gemini" = state.previewProvider;
-      let latestUsage: PreviewApiSuccess["usage"] | undefined;
-      let lastErrorMessage = PREVIEWS_COPY.errorBody;
-
-      // Option A + Option B (2 regular calls max; retry calls only the failed variant).
-      const results = await Promise.allSettled(
-        variantsToFetch.map((variant) =>
-          requestVariant(variant, { isRetry, simulateError })
-        )
-      );
-
-      if (requestId !== requestCounterRef.current) return;
-
-      results.forEach((result, index) => {
-        const variant = variantsToFetch[index];
-        if (result.status === "fulfilled") {
-          detectedProvider = result.value.provider;
-          latestUsage = result.value.usage ?? latestUsage;
-          workingOptions[variant] = {
-            ...result.value.option,
-            // Attach 45° side photo strictly in memory as barber reference.
-            sideImageUrl: side.dataUrl,
-          };
-        } else {
-          nextFailed.push(variant);
-          const reason = result.reason as Error & {
-            provider?: "mock" | "gemini";
-            usage?: PreviewApiFailure["usage"];
-          };
-          lastErrorMessage = reason?.message || PREVIEWS_COPY.errorBody;
-          if (reason?.provider) detectedProvider = reason.provider;
-          if (reason?.usage) latestUsage = reason.usage;
-        }
-      });
-
-      setCachedOptions(workingOptions);
-      setFailedVariants(nextFailed);
-
-      const orderedOptions: PreviewOption[] = [];
-      if (workingOptions.primary) orderedOptions.push(workingOptions.primary);
-      if (workingOptions.softer) orderedOptions.push(workingOptions.softer);
-
-      if (nextFailed.length > 0 || orderedOptions.length === 0) {
-        setPreviewsError({
-          message: lastErrorMessage,
-          provider: detectedProvider,
-          callsUsed: latestUsage?.sessionCallsUsed,
-          retriesUsed: latestUsage?.retriesUsed,
+  const syncStoreFromSlots = useCallback(
+    (
+      nextSlots: PreviewSlotsState,
+      meta: {
+        provider: "mock" | "gemini";
+        callsUsed?: number;
+        retriesUsed?: number;
+        fallbackErrorMessage?: string;
+      }
+    ) => {
+      const available = getAvailableOptions(nextSlots);
+      if (available.length > 0) {
+        setPreviewsSuccess({
+          options: available,
+          provider: meta.provider,
+          callsUsed: meta.callsUsed,
+          retriesUsed: meta.retriesUsed,
         });
         return;
       }
 
-      setPreviewsSuccess({
-        options: orderedOptions,
+      const firstFailed = getFailedVariants(nextSlots)[0];
+      const message =
+        (firstFailed ? nextSlots[firstFailed].error : null) ||
+        meta.fallbackErrorMessage ||
+        PREVIEWS_COPY.errorBody;
+
+      setPreviewsError({
+        message,
+        provider: meta.provider,
+        callsUsed: meta.callsUsed,
+        retriesUsed: meta.retriesUsed,
+      });
+    },
+    [setPreviewsSuccess, setPreviewsError]
+  );
+
+  const generateInitial = useCallback(
+    async (opts: { simulateError?: boolean } = {}) => {
+      if (!front || !side) return;
+      const simulateError = opts.simulateError === true;
+
+      const requestId = ++requestCounterRef.current;
+      retryInFlightRef.current = false;
+      setRetryingVariant(null);
+      setInitialLoading(true);
+      setPreviewsLoading();
+
+      const loadingSlots = createInitialSlots("loading");
+      setSlots(loadingSlots);
+
+      let nextSlots = loadingSlots;
+      let detectedProvider: "mock" | "gemini" = state.previewProvider;
+      let latestUsage: PreviewUsage | undefined;
+      let lastErrorMessage = PREVIEWS_COPY.errorBody;
+
+      // Initial generation sends up to 2 regular calls (Option A + Option B).
+      const results = await Promise.allSettled(
+        PREVIEW_VARIANTS.map((variant) =>
+          requestVariant(variant, { isRetry: false, simulateError })
+        )
+      );
+
+      if (!isMountedRef.current || requestId !== requestCounterRef.current) return;
+
+      results.forEach((result, index) => {
+        const variant = PREVIEW_VARIANTS[index];
+        if (result.status === "fulfilled") {
+          detectedProvider = result.value.provider;
+          latestUsage = result.value.usage ?? latestUsage;
+          nextSlots = setSlotSuccess(nextSlots, variant, {
+            ...result.value.option,
+            // Attach 45° side photo strictly in memory as barber reference.
+            sideImageUrl: side.dataUrl,
+          });
+        } else {
+          const reason = result.reason as PreviewRequestError;
+          lastErrorMessage = reason?.message || PREVIEWS_COPY.errorBody;
+          if (reason?.provider) detectedProvider = reason.provider;
+          if (reason?.usage) latestUsage = reason.usage;
+          nextSlots = setSlotError(
+            nextSlots,
+            variant,
+            lastErrorMessage,
+            reason?.code ?? null
+          );
+        }
+      });
+
+      setSlots(nextSlots);
+      setInitialLoading(false);
+      syncStoreFromSlots(nextSlots, {
         provider: detectedProvider,
         callsUsed: latestUsage?.sessionCallsUsed,
         retriesUsed: latestUsage?.retriesUsed,
+        fallbackErrorMessage: lastErrorMessage,
       });
     },
     [
       front,
       side,
-      cachedOptions,
-      failedVariants,
       requestVariant,
       state.previewProvider,
       setPreviewsLoading,
-      setPreviewsSuccess,
-      setPreviewsError,
+      syncStoreFromSlots,
+    ]
+  );
+
+  const retrySingleVariant = useCallback(
+    async (variant: PreviewVariant) => {
+      if (!front || !side) return;
+      if (retryInFlightRef.current) return;
+      if (
+        !canRetryVariant(slots, variant, {
+          provider: state.previewProvider,
+          retriesUsed: state.previewRetriesUsed,
+          retryInFlight: retryInFlightRef.current,
+        })
+      ) {
+        return;
+      }
+
+      // Synchronous lock prevents duplicate clicks or concurrent retries before re-render.
+      retryInFlightRef.current = true;
+      setRetryingVariant(variant);
+      const requestId = ++requestCounterRef.current;
+
+      const loadingSlots = setSlotLoading(slots, variant);
+      setSlots(loadingSlots);
+
+      let nextSlots = loadingSlots;
+      let detectedProvider: "mock" | "gemini" = state.previewProvider;
+      let latestCallsUsed = state.previewCallsUsed;
+      let latestRetriesUsed = state.previewRetriesUsed;
+      let lastErrorMessage = PREVIEWS_COPY.errorBody;
+
+      try {
+        const result = await requestVariant(variant, {
+          isRetry: true,
+          simulateError: false,
+        });
+
+        if (!isMountedRef.current || requestId !== requestCounterRef.current) return;
+
+        detectedProvider = result.provider;
+        latestCallsUsed = result.usage?.sessionCallsUsed ?? latestCallsUsed;
+        latestRetriesUsed =
+          result.usage?.retriesUsed ??
+          (detectedProvider === "mock" ? latestRetriesUsed : latestRetriesUsed + 1);
+
+        nextSlots = setSlotSuccess(nextSlots, variant, {
+          ...result.option,
+          // Attach 45° side photo strictly in memory as barber reference.
+          sideImageUrl: side.dataUrl,
+        });
+      } catch (err) {
+        if (!isMountedRef.current || requestId !== requestCounterRef.current) return;
+
+        const reason = err as PreviewRequestError;
+        lastErrorMessage = reason?.message || PREVIEWS_COPY.errorBody;
+        if (reason?.provider) detectedProvider = reason.provider;
+        if (reason?.usage) {
+          latestCallsUsed = reason.usage.sessionCallsUsed;
+          latestRetriesUsed = reason.usage.retriesUsed;
+        } else if (detectedProvider !== "mock") {
+          // Conservatively count a client-side timeout/network failure on a live retry.
+          latestRetriesUsed = Math.max(latestRetriesUsed + 1, 1);
+        }
+
+        nextSlots = setSlotError(
+          nextSlots,
+          variant,
+          lastErrorMessage,
+          reason?.code ?? null
+        );
+      } finally {
+        if (isMountedRef.current && requestId === requestCounterRef.current) {
+          retryInFlightRef.current = false;
+          setRetryingVariant(null);
+        }
+      }
+
+      setSlots(nextSlots);
+      syncStoreFromSlots(nextSlots, {
+        provider: detectedProvider,
+        callsUsed: latestCallsUsed,
+        retriesUsed: latestRetriesUsed,
+        fallbackErrorMessage: lastErrorMessage,
+      });
+    },
+    [
+      front,
+      side,
+      slots,
+      requestVariant,
+      state.previewProvider,
+      state.previewCallsUsed,
+      state.previewRetriesUsed,
+      syncStoreFromSlots,
     ]
   );
 
   useEffect(() => {
-    if (front && side && state.previewStatus === "idle") {
-      void generate({ isRetry: false, simulateError: false });
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (front && side && state.previewStatus === "idle" && !initialTriggeredRef.current) {
+      initialTriggeredRef.current = true;
+      void generateInitial({ simulateError: false });
     }
-  }, [front, side, state.previewStatus, generate]);
+  }, [front, side, state.previewStatus, generateInitial]);
 
   if (!front || !side) {
     return (
@@ -241,7 +387,18 @@ export default function PreviewsPage() {
     );
   }
 
-  const canRetry = state.previewProvider === "mock" || state.previewRetriesUsed < 1;
+  const availableOptions = getAvailableOptions(slots);
+  const failedVariants = getFailedVariants(slots);
+  const hasPartialSuccess = availableOptions.length > 0 && failedVariants.length > 0;
+  const retryLimitHit = isRetryLimitHit({
+    provider: state.previewProvider,
+    retriesUsed: state.previewRetriesUsed,
+    slots,
+  });
+  const showOneRetryHint =
+    state.previewProvider !== "mock" && failedVariants.length > 1 && !retryLimitHit;
+  const allFailed =
+    !initialLoading && availableOptions.length === 0 && failedVariants.length > 0;
 
   return (
     <AppShell>
@@ -257,7 +414,7 @@ export default function PreviewsPage() {
           </p>
         </header>
 
-        {state.previewStatus === "loading" && (
+        {initialLoading && (
           <section aria-live="polite" aria-busy="true" className="flex flex-col gap-4">
             <div className="rounded-2xl border border-line bg-surface p-5 text-center">
               <div
@@ -276,76 +433,142 @@ export default function PreviewsPage() {
           </section>
         )}
 
-        {state.previewStatus === "error" && (
-          <section
-            role="alert"
-            className="flex flex-col gap-3 rounded-2xl border border-danger-line bg-danger-soft p-5"
-          >
-            <h2 className="text-base font-semibold text-danger">
-              {PREVIEWS_COPY.errorHeading}
-            </h2>
-            <p className="text-xs leading-relaxed text-ink">
-              {state.previewError || PREVIEWS_COPY.errorBody}
-            </p>
-            {canRetry ? (
-              <button
-                type="button"
-                onClick={() => void generate({ isRetry: true, simulateError: false })}
-                className="mt-1 min-h-[44px] w-full rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover sm:w-auto"
-              >
-                {PREVIEWS_COPY.retryButton}
-              </button>
-            ) : (
-              <p className="text-xs font-medium text-ink-muted">
-                {PREVIEWS_COPY.retryExhaustedNote}
-              </p>
-            )}
-          </section>
-        )}
-
-        {state.previewStatus === "success" && (
+        {!initialLoading && (
           <>
-            <div className="flex flex-col gap-4">
-              {state.previewOptions.map((option) => (
-                <PreviewCard
-                  key={option.id}
-                  option={option}
-                  selected={state.selectedPreviewId === option.id}
-                  onSelect={() => selectPreview(option.id)}
-                />
-              ))}
-            </div>
-
-            <CheckInPersonList heading={PREVIEWS_COPY.checkInPersonHeading} />
-
-            {state.previewProvider === "mock" && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => void generate({ isRetry: false, simulateError: true })}
-                  className="text-xs font-medium text-ink-muted underline underline-offset-2 transition hover:text-ink"
-                >
-                  {PREVIEWS_COPY.simulateErrorLabel}
-                </button>
+            {allFailed && (
+              <div
+                role="alert"
+                className="rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs font-medium text-danger"
+              >
+                {PREVIEWS_COPY.errorHeading}
+                {showOneRetryHint ? ` — ${PREVIEWS_COPY.oneRetryHint}` : ""}
               </div>
             )}
 
-            <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">
-              <button
-                type="button"
-                onClick={() => router.push("/brief")}
-                disabled={!state.selectedPreviewId}
-                className="min-h-[48px] flex-1 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-50"
+            {hasPartialSuccess && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-warn-line bg-warn-soft px-3.5 py-2.5 text-xs leading-relaxed text-warn-ink"
               >
-                {PREVIEWS_COPY.cta}
-              </button>
-              <Link
-                href="/preferences"
-                className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:bg-paper"
-              >
-                {PREVIEWS_COPY.back}
-              </Link>
+                {PREVIEWS_COPY.partialErrorNotice}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-4">
+              {PREVIEW_VARIANTS.map((variant) => {
+                const slot = slots[variant];
+                const label = getVariantLabel(variant);
+
+                if (slot.status === "success" && slot.option) {
+                  return (
+                    <PreviewCard
+                      key={slot.option.id}
+                      option={slot.option}
+                      selected={state.selectedPreviewId === slot.option.id}
+                      onSelect={() => selectPreview(slot.option!.id)}
+                    />
+                  );
+                }
+
+                if (slot.status === "loading") {
+                  return (
+                    <section
+                      key={variant}
+                      aria-live="polite"
+                      aria-busy="true"
+                      className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-surface p-6 text-center"
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent"
+                      />
+                      <p className="text-sm font-semibold text-ink">
+                        {PREVIEWS_COPY.retryingLabel} ({label})
+                      </p>
+                    </section>
+                  );
+                }
+
+                if (slot.status === "error") {
+                  const isRetryingThis = retryingVariant === variant;
+                  const canRetryThis = canRetryVariant(slots, variant, {
+                    provider: state.previewProvider,
+                    retriesUsed: state.previewRetriesUsed,
+                    retryInFlight: retryingVariant !== null,
+                  });
+
+                  return (
+                    <section
+                      key={variant}
+                      role="alert"
+                      aria-label={PREVIEWS_COPY.failedOptionHeading(label)}
+                      className="flex flex-col gap-3 rounded-2xl border border-danger-line bg-danger-soft p-5"
+                    >
+                      <h2 className="text-base font-semibold text-danger">
+                        {PREVIEWS_COPY.failedOptionHeading(label)}
+                      </h2>
+                      <p className="text-xs leading-relaxed text-ink">
+                        {slot.error || PREVIEWS_COPY.errorBody}
+                      </p>
+                      {retryLimitHit ? (
+                        <p className="text-xs font-medium text-ink-muted">
+                          {PREVIEWS_COPY.retryExhaustedNote}
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void retrySingleVariant(variant)}
+                          disabled={!canRetryThis}
+                          className="mt-1 min-h-[44px] w-full rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                        >
+                          {isRetryingThis
+                            ? PREVIEWS_COPY.retryingLabel
+                            : PREVIEWS_COPY.retryOptionLabel(label)}
+                        </button>
+                      )}
+                    </section>
+                  );
+                }
+
+                return null;
+              })}
             </div>
+
+            {availableOptions.length > 0 && (
+              <>
+                <CheckInPersonList heading={PREVIEWS_COPY.checkInPersonHeading} />
+
+                {state.previewProvider === "mock" && failedVariants.length === 0 && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void generateInitial({ simulateError: true })}
+                      className="text-xs font-medium text-ink-muted underline underline-offset-2 transition hover:text-ink"
+                    >
+                      {PREVIEWS_COPY.simulateErrorLabel}
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">
+                  <button
+                    type="button"
+                    onClick={() => router.push("/brief")}
+                    disabled={!state.selectedPreviewId || retryingVariant !== null}
+                    className="min-h-[48px] flex-1 rounded-xl bg-accent px-5 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {PREVIEWS_COPY.cta}
+                  </button>
+                  <Link
+                    href="/preferences"
+                    className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-line-strong bg-surface px-5 text-sm font-medium text-ink transition hover:bg-paper"
+                  >
+                    {PREVIEWS_COPY.back}
+                  </Link>
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
