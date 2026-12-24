@@ -1,25 +1,59 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { handlePreviewPost } from "@/lib/previewHandler";
 import { DEFAULT_PREFERENCES } from "@/lib/brief";
-import { PreviewGuardStore } from "@/lib/previewGuards";
+import { makeJpegBuffer, makePngBuffer } from "@/lib/__tests__/imageFixtures";
+import {
+  DEFAULT_GEMINI_IMAGE_MODEL,
+  getGeminiModelFromEnv,
+  MAX_OUTPUT_IMAGE_BYTES,
+} from "@/lib/imageProvider/gemini";
+import { handleConsentPost } from "@/lib/consentHandler";
+import { MAX_JSON_BODY_BYTES } from "@/lib/previewGuards";
+import { handlePreviewPost } from "@/lib/previewHandler";
+import { InMemoryPreviewQuotaStore } from "@/lib/previewQuotaStore";
+import { handleSessionGet } from "@/lib/sessionHandler";
 
 const FAKE_SECRET = "TEST_FAKE_GEMINI_KEY_987654321";
-const FRONT_DATA_URL = `data:image/jpeg;base64,${Buffer.from("front-jpeg-content").toString("base64")}`;
-const EDITED_B64 = Buffer.from("edited-png-content").toString("base64");
+const TEST_ORIGIN = "http://127.0.0.1:3000";
+const FRONT_DATA_URL = `data:image/jpeg;base64,${makeJpegBuffer(600, 800).toString("base64")}`;
+const EDITED_B64 = makePngBuffer(600, 800).toString("base64");
 
-function makeRequest(body: unknown): Request {
-  return new Request("http://127.0.0.1:3000/api/preview", {
+function makeRequest(body: unknown, cookie?: string): Request {
+  return new Request(`${TEST_ORIGIN}/api/preview`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Origin: TEST_ORIGIN,
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
     body: JSON.stringify(body),
   });
 }
 
+async function grantConsentCookie(
+  store: InMemoryPreviewQuotaStore,
+  env: Record<string, string | undefined> = {}
+): Promise<string> {
+  const res = await handleConsentPost(
+    new Request(`${TEST_ORIGIN}/api/consent`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: TEST_ORIGIN,
+      },
+      body: JSON.stringify({ isAdult18Plus: true, briefOnlyConsent: true }),
+    }),
+    { env, quotaStore: store }
+  );
+  if (res.status !== 200) {
+    throw new Error(`Expected consent grant 200, got ${res.status}`);
+  }
+  return extractCookiePair(res);
+}
+
 function validBody(overrides: Record<string, unknown> = {}) {
   return {
-    sessionId: "sess_route_1",
     consent: { isAdult18Plus: true, briefOnlyConsent: true },
     optionVariant: "primary",
     isRetry: false,
@@ -27,6 +61,12 @@ function validBody(overrides: Record<string, unknown> = {}) {
     preferences: { ...DEFAULT_PREFERENCES },
     ...overrides,
   };
+}
+
+function extractCookiePair(res: Response): string {
+  const setCookie = res.headers.get("set-cookie");
+  if (!setCookie) throw new Error("Expected Set-Cookie header");
+  return setCookie.split(";")[0];
 }
 
 function collectFiles(dir: string): string[] {
@@ -45,10 +85,12 @@ function collectFiles(dir: string): string[] {
 
 describe("POST /api/preview route", () => {
   it("falls back to mock provider safely when no API key is configured", async () => {
-    const store = new PreviewGuardStore();
-    const res = await handlePreviewPost(makeRequest(validBody()), {
-      env: { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: "" },
-      guardStore: store,
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: "" };
+    const cookie = await grantConsentCookie(store, env);
+    const res = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
     });
 
     expect(res.status).toBe(200);
@@ -57,12 +99,36 @@ describe("POST /api/preview route", () => {
     expect(json.option.source).toBe("mock");
     expect(json.option.illustrativeLabel).toBe("Illustrative preview");
     expect(json.option.frontImageUrl).toBe(FRONT_DATA_URL);
-    // Mock calls do not consume the real-provider cap
     expect(json.usage.sessionCallsUsed).toBe(0);
   });
 
-  it("calls Gemini REST endpoint with header key, 1K imageConfig, and front photo only", async () => {
-    const store = new PreviewGuardStore();
+  it("fails safely with 503 when live Gemini is enabled in production without Upstash Redis", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    const res = await handlePreviewPost(makeRequest(validBody()), {
+      env: {
+        NODE_ENV: "production",
+        IMAGE_PROVIDER: "gemini",
+        GEMINI_API_KEY: FAKE_SECRET,
+      },
+      fetchImpl: mockFetch,
+    });
+
+    expect(res.status).toBe(503);
+    expect(mockFetch).not.toHaveBeenCalled();
+    const json = await res.json();
+    expect(json.error.code).toBe("storage_not_configured");
+    expect(JSON.stringify(json)).not.toContain(FAKE_SECRET);
+  });
+
+  it("calls Gemini REST endpoint with header key, store:false, 1K imageConfig, and front photo only", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+    const env = {
+      IMAGE_PROVIDER: "gemini",
+      GEMINI_API_KEY: FAKE_SECRET,
+      GEMINI_IMAGE_MODEL: "gemini-nano-banana-2.1",
+      PREVIEW_DAILY_CAP: "5",
+    };
+    const cookie = await grantConsentCookie(store, env);
     const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -86,34 +152,33 @@ describe("POST /api/preview route", () => {
       )
     );
 
-    const res = await handlePreviewPost(makeRequest(validBody()), {
-      env: {
-        IMAGE_PROVIDER: "gemini",
-        GEMINI_API_KEY: FAKE_SECRET,
-        GEMINI_IMAGE_MODEL: "gemini-nano-banana-2.1",
-        PREVIEW_DAILY_CAP: "5",
-      },
-      guardStore: store,
+    const res = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
       fetchImpl: mockFetch,
     });
 
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private, max-age=0");
+    expect(res.headers.get("pragma")).toBe("no-cache");
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
     const [url, init] = mockFetch.mock.calls[0];
     expect(String(url)).toContain("models/gemini-nano-banana-2.1:generateContent");
-    // API key must travel in header, never in URL query string
     expect(String(url)).not.toContain(FAKE_SECRET);
     const headers = init?.headers as Record<string, string>;
     expect(headers["x-goog-api-key"]).toBe(FAKE_SECRET);
 
     const sentBody = JSON.parse(String(init?.body));
+    expect(sentBody.store).toBe(false);
+    expect(sentBody.systemInstruction?.parts?.[0]?.text).toContain(
+      "Edit ONLY the facial hair"
+    );
     expect(sentBody.generationConfig.responseModalities).toEqual(["IMAGE"]);
     expect(sentBody.generationConfig.imageConfig).toEqual({
       aspectRatio: "3:4",
       imageSize: "1K",
     });
-    // Exactly one inline image part (front photo only — no 45° reference sent)
     const parts = sentBody.contents[0].parts;
     const imageParts = parts.filter((p: Record<string, unknown>) => "inlineData" in p);
     expect(imageParts).toHaveLength(1);
@@ -130,15 +195,68 @@ describe("POST /api/preview route", () => {
     expect(json.usage.maxSessionCalls).toBe(3);
   });
 
+  it("ignores client-supplied body.sessionId so rotating it cannot reset preview quota", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const successFetch = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  parts: [{ inlineData: { mimeType: "image/png", data: EDITED_B64 } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    );
+
+    const cookie = await grantConsentCookie(store, env);
+    const first = await handlePreviewPost(
+      makeRequest(
+        validBody({ sessionId: "client_id_1", optionVariant: "primary" }),
+        cookie
+      ),
+      { env, quotaStore: store, fetchImpl: successFetch }
+    );
+    expect(first.status).toBe(200);
+
+    const second = await handlePreviewPost(
+      makeRequest(
+        validBody({ sessionId: "client_id_2", optionVariant: "softer" }),
+        cookie
+      ),
+      { env, quotaStore: store, fetchImpl: successFetch }
+    );
+    expect(second.status).toBe(200);
+
+    // Changing body.sessionId again with the same cookie must NOT grant a fresh quota!
+    const bypassAttempt = await handlePreviewPost(
+      makeRequest(
+        validBody({ sessionId: "client_id_9999", optionVariant: "primary" }),
+        cookie
+      ),
+      { env, quotaStore: store, fetchImpl: successFetch }
+    );
+    expect(bypassAttempt.status).toBe(409);
+    expect(successFetch).toHaveBeenCalledTimes(2);
+  });
+
   it("handles 30s timeout cleanly without exposing secrets or scores", async () => {
-    const store = new PreviewGuardStore();
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const cookie = await grantConsentCookie(store, env);
     const abortErr = new Error("Aborted");
     abortErr.name = "AbortError";
     const mockFetch = vi.fn<typeof fetch>().mockRejectedValue(abortErr);
 
-    const res = await handlePreviewPost(makeRequest(validBody()), {
-      env: { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET },
-      guardStore: store,
+    const res = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
       fetchImpl: mockFetch,
     });
 
@@ -152,16 +270,18 @@ describe("POST /api/preview route", () => {
   });
 
   it("handles provider HTTP errors cleanly without leaking keys", async () => {
-    const store = new PreviewGuardStore();
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const cookie = await grantConsentCookie(store, env);
     const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ error: { message: `bad ${FAKE_SECRET}` } }), {
         status: 500,
       })
     );
 
-    const res = await handlePreviewPost(makeRequest(validBody()), {
-      env: { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET },
-      guardStore: store,
+    const res = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
       fetchImpl: mockFetch,
     });
 
@@ -173,7 +293,9 @@ describe("POST /api/preview route", () => {
   });
 
   it("handles safety-blocked and empty responses cleanly", async () => {
-    const store = new PreviewGuardStore();
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const cookie = await grantConsentCookie(store, env);
 
     const blockedFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
@@ -184,14 +306,11 @@ describe("POST /api/preview route", () => {
       )
     );
 
-    const blockedRes = await handlePreviewPost(
-      makeRequest(validBody({ sessionId: "sess_blocked" })),
-      {
-        env: { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET },
-        guardStore: store,
-        fetchImpl: blockedFetch,
-      }
-    );
+    const blockedRes = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
+      fetchImpl: blockedFetch,
+    });
     expect(blockedRes.status).toBe(502);
     expect((await blockedRes.json()).error.code).toBe("blocked");
 
@@ -205,10 +324,10 @@ describe("POST /api/preview route", () => {
     );
 
     const emptyRes = await handlePreviewPost(
-      makeRequest(validBody({ sessionId: "sess_empty" })),
+      makeRequest(validBody({ optionVariant: "softer" }), cookie),
       {
-        env: { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET },
-        guardStore: store,
+        env,
+        quotaStore: store,
         fetchImpl: emptyFetch,
       }
     );
@@ -217,65 +336,73 @@ describe("POST /api/preview route", () => {
   });
 
   it("enforces 2 initial failed calls + 1 successful retry, rejecting a second retry with 429", async () => {
-    const store = new PreviewGuardStore();
+    const store = new InMemoryPreviewQuotaStore();
     const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
 
     const failFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(JSON.stringify({}), { status: 503 }));
 
+    const sessionRes = await handleSessionGet(
+      new Request(`${TEST_ORIGIN}/api/session`, { method: "GET" }),
+      { env, quotaStore: store }
+    );
+    const cookie = extractCookiePair(sessionRes);
+    const consentRes = await handleConsentPost(
+      new Request(`${TEST_ORIGIN}/api/consent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: TEST_ORIGIN,
+          Cookie: cookie,
+        },
+        body: JSON.stringify({ isAdult18Plus: true, briefOnlyConsent: true }),
+      }),
+      { env, quotaStore: store }
+    );
+    expect(consentRes.status).toBe(200);
+
     const [resA, resB] = await Promise.all([
-      handlePreviewPost(
-        makeRequest(
-          validBody({ sessionId: "sess_retry_once", optionVariant: "primary" })
-        ),
-        { env, guardStore: store, fetchImpl: failFetch }
-      ),
-      handlePreviewPost(
-        makeRequest(validBody({ sessionId: "sess_retry_once", optionVariant: "softer" })),
-        { env, guardStore: store, fetchImpl: failFetch }
-      ),
+      handlePreviewPost(makeRequest(validBody({ optionVariant: "primary" }), cookie), {
+        env,
+        quotaStore: store,
+        fetchImpl: failFetch,
+      }),
+      handlePreviewPost(makeRequest(validBody({ optionVariant: "softer" }), cookie), {
+        env,
+        quotaStore: store,
+        fetchImpl: failFetch,
+      }),
     ]);
 
     expect(resA.status).toBe(502);
     expect(resB.status).toBe(502);
 
-    const successFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              finishReason: "STOP",
-              content: {
-                parts: [{ inlineData: { mimeType: "image/png", data: EDITED_B64 } }],
+    const successFetch = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  parts: [{ inlineData: { mimeType: "image/png", data: EDITED_B64 } }],
+                },
               },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      )
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
     );
 
     const [retry1, retry2] = await Promise.all([
       handlePreviewPost(
-        makeRequest(
-          validBody({
-            sessionId: "sess_retry_once",
-            optionVariant: "primary",
-            isRetry: true,
-          })
-        ),
-        { env, guardStore: store, fetchImpl: successFetch }
+        makeRequest(validBody({ optionVariant: "primary", isRetry: true }), cookie),
+        { env, quotaStore: store, fetchImpl: successFetch }
       ),
       handlePreviewPost(
-        makeRequest(
-          validBody({
-            sessionId: "sess_retry_once",
-            optionVariant: "softer",
-            isRetry: true,
-          })
-        ),
-        { env, guardStore: store, fetchImpl: successFetch }
+        makeRequest(validBody({ optionVariant: "softer", isRetry: true }), cookie),
+        { env, quotaStore: store, fetchImpl: successFetch }
       ),
     ]);
 
@@ -286,17 +413,104 @@ describe("POST /api/preview route", () => {
     expect(blockedBody.error.code).toBe("session_cap_exceeded");
     expect(blockedBody.usage.sessionCallsUsed).toBe(3);
     expect(blockedBody.usage.retriesRemaining).toBe(0);
-    // Underlying Gemini endpoint was called exactly 3 times (2 initial + 1 retry).
     expect(failFetch).toHaveBeenCalledTimes(2);
     expect(successFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("never references GEMINI_API_KEY in client components or client-side modules", () => {
+  it("rejects oversized raw request bodies with 413 before JSON parsing", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+    const res = await handlePreviewPost(
+      new Request("http://127.0.0.1:3000/api/preview", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(MAX_JSON_BODY_BYTES + 1024),
+        },
+        body: "{}",
+      }),
+      { env: { IMAGE_PROVIDER: "mock" }, quotaStore: store }
+    );
+
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("no-store, private, max-age=0");
+    expect((await res.json()).error.code).toBe("image_too_large");
+  });
+
+  it("rejects non-JSON Content-Type submissions with 415 and non-object JSON with 400", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+
+    const wrongType = await handlePreviewPost(
+      new Request("http://127.0.0.1:3000/api/preview", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "{}",
+      }),
+      { env: { IMAGE_PROVIDER: "mock" }, quotaStore: store }
+    );
+    expect(wrongType.status).toBe(415);
+    expect(wrongType.headers.get("cache-control")).toBe("no-store, private, max-age=0");
+
+    const arrayBody = await handlePreviewPost(
+      new Request("http://127.0.0.1:3000/api/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "[]",
+      }),
+      { env: { IMAGE_PROVIDER: "mock" }, quotaStore: store }
+    );
+    expect(arrayBody.status).toBe(400);
+  });
+
+  it("falls back safely when GEMINI_IMAGE_MODEL contains unsafe characters", () => {
+    expect(getGeminiModelFromEnv({ GEMINI_IMAGE_MODEL: "../evil?x=1" })).toBe(
+      DEFAULT_GEMINI_IMAGE_MODEL
+    );
+    expect(getGeminiModelFromEnv({ GEMINI_IMAGE_MODEL: "gemini-nano-banana-2.1" })).toBe(
+      "gemini-nano-banana-2.1"
+    );
+  });
+
+  it("rejects oversized upstream Gemini output payloads before allocating Buffer", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const cookie = await grantConsentCookie(store, env);
+    const hugeBase64 = "A".repeat(Math.ceil((MAX_OUTPUT_IMAGE_BYTES * 4) / 3) + 64);
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ inlineData: { mimeType: "image/png", data: hugeBase64 } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const res = await handlePreviewPost(makeRequest(validBody(), cookie), {
+      env,
+      quotaStore: store,
+      fetchImpl: mockFetch,
+    });
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("provider_error");
+  });
+
+  it("never references GEMINI_API_KEY or UPSTASH secrets in client-side source files", () => {
     const srcRoot = path.join(process.cwd(), "src");
     const files = collectFiles(srcRoot);
     const serverOnlyPaths = [
       path.join("src", "app", "api"),
       path.join("src", "lib", "previewHandler.ts"),
+      path.join("src", "lib", "consentHandler.ts"),
+      path.join("src", "lib", "sessionHandler.ts"),
+      path.join("src", "lib", "requestSecurity.ts"),
+      path.join("src", "lib", "previewQuotaStore.ts"),
+      path.join("src", "lib", "sessionCookie.ts"),
       path.join("src", "lib", "imageProvider", "server.ts"),
       path.join("src", "lib", "imageProvider", "gemini.ts"),
       path.join("src", "lib", "__tests__"),
@@ -313,6 +527,13 @@ describe("POST /api/preview route", () => {
       );
       expect(content, `${relative} must not expose NEXT_PUBLIC_GEMINI`).not.toContain(
         "NEXT_PUBLIC_GEMINI"
+      );
+      expect(
+        content,
+        `${relative} must not reference UPSTASH_REDIS_REST_TOKEN`
+      ).not.toContain("UPSTASH_REDIS_REST_TOKEN");
+      expect(content, `${relative} must not reference SESSION_SECRET`).not.toContain(
+        "SESSION_SECRET"
       );
     }
   });

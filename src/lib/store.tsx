@@ -340,7 +340,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_PREVIEWS_SUCCESS", ...payload }),
       setPreviewsError: (payload) => dispatch({ type: "SET_PREVIEWS_ERROR", ...payload }),
       selectPreview: (id) => dispatch({ type: "SELECT_PREVIEW", id }),
-      resetAll: () => dispatch({ type: "RESET_ALL" }),
+      resetAll: () => {
+        dispatch({ type: "RESET_ALL" });
+        // Revoke server-bound consent acknowledgement without resetting preview quotas.
+        if (typeof fetch === "function") {
+          void fetch("/api/consent", {
+            method: "DELETE",
+            credentials: "same-origin",
+            cache: "no-store",
+          }).catch(() => {});
+        }
+      },
     }),
     [state]
   );

@@ -4,17 +4,35 @@ import {
   getConfiguredProviderName,
   isLiveProviderConfigured,
 } from "@/lib/imageProvider/server";
+import { getQuotaStoreConfigStatus } from "@/lib/previewQuotaStore";
+import { isSessionSigningConfigured } from "@/lib/sessionCookie";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 
 export const dynamic = "force-dynamic";
 
 export function GET() {
-  return NextResponse.json({
-    status: "ok",
-    app: BRAND_NAME,
-    timestamp: new Date().toISOString(),
-    supabaseConfigured: isSupabaseConfigured(),
-    imageProvider: getConfiguredProviderName(),
-    liveProviderConfigured: isLiveProviderConfigured(),
+  const liveProviderConfigured = isLiveProviderConfigured();
+  const quotaStatus = getQuotaStoreConfigStatus(process.env, {
+    liveProviderActive: liveProviderConfigured,
   });
+
+  return NextResponse.json(
+    {
+      status: "ok",
+      app: BRAND_NAME,
+      timestamp: new Date().toISOString(),
+      supabaseConfigured: isSupabaseConfigured(),
+      imageProvider: getConfiguredProviderName(),
+      liveProviderConfigured,
+      quotaStoreMode: quotaStatus.mode,
+      durableQuotaConfigured: quotaStatus.durableConfigured,
+      sessionSigningConfigured: isSessionSigningConfigured(),
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, private, max-age=0",
+        Pragma: "no-cache",
+      },
+    }
+  );
 }

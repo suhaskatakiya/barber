@@ -8,7 +8,10 @@ import {
   validatePreviewRequest,
 } from "@/lib/previewGuards";
 
-const VALID_JPEG_DATA_URL = `data:image/jpeg;base64,${Buffer.from("fake-jpeg-bytes").toString("base64")}`;
+import { makeJpegBuffer, makePngBuffer } from "@/lib/__tests__/imageFixtures";
+
+const VALID_JPEG_DATA_URL = `data:image/jpeg;base64,${makeJpegBuffer(600, 800).toString("base64")}`;
+const OVERSIZED_DIM_PNG_DATA_URL = `data:image/png;base64,${makePngBuffer(1200, 800).toString("base64")}`;
 
 function buildValidPayload(overrides: Record<string, unknown> = {}) {
   return {
@@ -30,11 +33,17 @@ function buildValidPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe("preview request validation", () => {
-  it("accepts a valid request payload", () => {
-    const result = validatePreviewRequest(buildValidPayload());
+  it("accepts a valid request payload even when client omits dimensions", () => {
+    const result = validatePreviewRequest(
+      buildValidPayload({
+        frontPhoto: { dataUrl: VALID_JPEG_DATA_URL },
+      })
+    );
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.frontImage.mimeType).toBe("image/jpeg");
+      expect(result.value.width).toBe(600);
+      expect(result.value.height).toBe(800);
       expect(result.value.optionVariant).toBe("primary");
     }
   });
@@ -93,12 +102,13 @@ describe("preview request validation", () => {
     }
   });
 
-  it("rejects images exceeding 1024px dimension", () => {
+  it("rejects images whose real dimensions exceed 1024px even if client spoofs smaller values", () => {
     const result = validatePreviewRequest(
       buildValidPayload({
         frontPhoto: {
-          dataUrl: VALID_JPEG_DATA_URL,
-          width: 1200,
+          dataUrl: OVERSIZED_DIM_PNG_DATA_URL,
+          // Client lies about dimensions — server must parse actual PNG header.
+          width: 600,
           height: 800,
         },
       })

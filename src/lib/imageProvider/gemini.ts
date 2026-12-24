@@ -1,4 +1,8 @@
-import { buildBeardEditPrompt } from "@/content/previewPrompts";
+import {
+  buildBeardEditPrompt,
+  PREVIEW_SYSTEM_INSTRUCTION,
+} from "@/content/previewPrompts";
+import { detectImageFormat } from "@/lib/imageValidation";
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   buildOptionMeta,
@@ -12,6 +16,8 @@ import type { GeneratePreviewsInput, ImageProvider } from "./types";
 
 export const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-nano-banana-2.1";
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
+export const MAX_OUTPUT_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB output safety cap
 
 const BLOCKED_FINISH_REASONS = new Set([
   "SAFETY",
@@ -58,7 +64,10 @@ export function getGeminiModelFromEnv(
   env: Record<string, string | undefined> = process.env
 ): string {
   const configured = env.GEMINI_IMAGE_MODEL?.trim();
-  return configured || DEFAULT_GEMINI_IMAGE_MODEL;
+  if (!configured || !SAFE_MODEL_ID_PATTERN.test(configured)) {
+    return DEFAULT_GEMINI_IMAGE_MODEL;
+  }
+  return configured;
 }
 
 function normalizeImageMimeType(raw?: string): AllowedImageMimeType | null {
@@ -120,7 +129,27 @@ export function extractEditedImageFromGeminiResponse(payload: unknown): string {
     const base64 = inline?.data?.replace(/\s+/g, "");
     const mimeType = normalizeImageMimeType(inline?.mimeType ?? inline?.mime_type);
     if (base64 && mimeType) {
-      return `data:${mimeType};base64,${base64}`;
+      // Guard against unexpectedly large upstream payloads before decoding.
+      const maxBase64Len = Math.ceil((MAX_OUTPUT_IMAGE_BYTES * 4) / 3) + 16;
+      if (base64.length > maxBase64Len) {
+        throw new PreviewProviderError(
+          "provider_error",
+          "The preview service returned an unexpectedly large image. Please try again.",
+          502
+        );
+      }
+      const outputBytes = Buffer.from(base64, "base64");
+      if (outputBytes.byteLength > MAX_OUTPUT_IMAGE_BYTES) {
+        throw new PreviewProviderError(
+          "provider_error",
+          "The preview service returned an unexpectedly large image. Please try again.",
+          502
+        );
+      }
+      const detected = detectImageFormat(outputBytes);
+      if (detected && detected === mimeType) {
+        return `data:${mimeType};base64,${base64}`;
+      }
     }
   }
 
@@ -145,7 +174,10 @@ export async function editSingleBeardPreviewWithGemini(params: {
 }): Promise<Omit<PreviewOption, "sideImageUrl">> {
   const { frontImageMimeType, frontImageBase64, preferences, variant, config } = params;
 
-  const model = config.model || DEFAULT_GEMINI_IMAGE_MODEL;
+  const rawModel = config.model?.trim() || DEFAULT_GEMINI_IMAGE_MODEL;
+  const model = SAFE_MODEL_ID_PATTERN.test(rawModel)
+    ? rawModel
+    : DEFAULT_GEMINI_IMAGE_MODEL;
   const timeoutMs = config.timeoutMs ?? getTimeoutFromEnv();
   const fetchFn = config.fetchImpl ?? fetch;
 
@@ -155,6 +187,14 @@ export async function editSingleBeardPreviewWithGemini(params: {
   const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
 
   const requestBody = {
+    // Request-level opt-out from Google AI Studio project request logging/storage
+    // (overrides the Oct 26, 2026 store=true default on new paid projects).
+    // Note: this does NOT guarantee Zero Data Retention for abuse-monitoring logs.
+    store: false,
+    // Separate trusted beard-only rules from user-supplied preferences and notes.
+    systemInstruction: {
+      parts: [{ text: PREVIEW_SYSTEM_INSTRUCTION }],
+    },
     contents: [
       {
         role: "user",

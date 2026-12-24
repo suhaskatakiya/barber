@@ -1,3 +1,5 @@
+import { BRAND_NAME } from "@/config/brand";
+
 export type RegionCode = "US" | "EU" | "UK" | "IN";
 export type CurrencyCode = "USD" | "EUR" | "GBP" | "INR";
 
@@ -33,8 +35,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     currency: "USD",
     currencyLocale: "en-US",
     privacyLabel: "US Privacy Notice",
-    privacySummary:
-      "Photos stay in browser memory only in this phase. No upload, no storage, no sale of personal information.",
+    privacySummary: `${BRAND_NAME} does not store photos on its server and does not sell photos. In mock mode photos stay on-device; if live Gemini previews are enabled, only the front photo is temporarily sent to Google Gemini under Google's applicable terms. Formal legal review is pending.`,
     localePrefixes: ["en-us"],
     localeRegions: ["US"],
     pricing: {
@@ -49,8 +50,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     currency: "EUR",
     currencyLocale: "en-IE",
     privacyLabel: "GDPR",
-    privacySummary:
-      "GDPR-aligned processing: on-device EXIF stripping, memory-only photos in this phase, separate revocable marketing consent.",
+    privacySummary: `Reference label for EU users (GDPR). Photos are EXIF-stripped on-device and not stored on ${BRAND_NAME}'s server; marketing consent is separate. If live Gemini previews are enabled, only the front photo is temporarily transmitted to Google Gemini under Google's terms. Legal review of GDPR compliance and international transfers is pending.`,
     localePrefixes: ["en-ie", "de", "fr", "es", "it", "nl", "pt", "pl", "sv", "da", "fi"],
     localeRegions: [
       "AT",
@@ -93,8 +93,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     currency: "GBP",
     currencyLocale: "en-GB",
     privacyLabel: "UK GDPR",
-    privacySummary:
-      "UK GDPR-aligned processing: on-device EXIF stripping, memory-only photos in this phase, separate revocable marketing consent.",
+    privacySummary: `Reference label for UK users (UK GDPR). Photos are EXIF-stripped on-device and not stored on ${BRAND_NAME}'s server; marketing consent is separate. If live Gemini previews are enabled, only the front photo is temporarily transmitted to Google Gemini under Google's terms. Legal review of UK GDPR compliance and international transfers is pending.`,
     localePrefixes: ["en-gb"],
     localeRegions: ["GB", "UK"],
     pricing: {
@@ -109,8 +108,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     currency: "INR",
     currencyLocale: "en-IN",
     privacyLabel: "India DPDP",
-    privacySummary:
-      "India DPDP-aligned notice: clear purpose limitation, memory-only photos in this phase, separate revocable marketing consent.",
+    privacySummary: `Reference label for India users (DPDP Act). Photos are EXIF-stripped on-device and not stored on ${BRAND_NAME}'s server; marketing consent is separate. If live Gemini previews are enabled, only the front photo is temporarily transmitted to Google Gemini under Google's terms. Legal review of India DPDP compliance is pending.`,
     localePrefixes: ["en-in", "hi", "ta", "te", "kn", "ml", "mr", "bn", "gu"],
     localeRegions: ["IN"],
     pricing: {

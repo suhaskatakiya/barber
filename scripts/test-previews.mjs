@@ -82,6 +82,10 @@ async function main() {
 
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
+  const sessionUrl = API_URL.replace(/\/api\/preview\/?$/, "/api/session");
+  const consentUrl = API_URL.replace(/\/api\/preview\/?$/, "/api/consent");
+  const targetOrigin = new URL(API_URL).origin;
+
   const preferences = {
     length: process.env.SAMPLE_LENGTH || "short",
     shape: process.env.SAMPLE_SHAPE || "rounded",
@@ -101,11 +105,54 @@ async function main() {
     const startedAt = Date.now();
 
     try {
+      // Request a fresh server-managed session cookie for each independent sample.
+      let cookieHeader = "";
+      try {
+        const sessRes = await fetch(sessionUrl, {
+          method: "GET",
+          headers: { Origin: targetOrigin },
+        });
+        const setCookie = sessRes.headers.get("set-cookie");
+        if (setCookie) {
+          cookieHeader = setCookie.split(";")[0];
+        }
+      } catch {
+        // Proceed; /api/consent can also issue a cookie if reachable.
+      }
+
+      // Record session-bound consent before requesting a preview.
+      const consentRes = await fetch(consentUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: targetOrigin,
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+        body: JSON.stringify({
+          isAdult18Plus: true,
+          briefOnlyConsent: true,
+        }),
+      });
+      const consentSetCookie = consentRes.headers.get("set-cookie");
+      if (consentSetCookie) {
+        cookieHeader = consentSetCookie.split(";")[0];
+      }
+
+      if (!consentRes.ok) {
+        console.error(
+          `[${i + 1}/${files.length}] ${file} -> ERROR (consent_${consentRes.status})`
+        );
+        continue;
+      }
+
       const response = await fetch(API_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Origin: targetOrigin,
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
         body: JSON.stringify({
-          sessionId: `manual_sample_${Date.now()}_${i}`,
           consent: {
             isAdult18Plus: true,
             briefOnlyConsent: true,

@@ -221,16 +221,16 @@ test.describe("BeardBrief full mobile flow", () => {
     await page.setViewportSize({ width: 390, height: 844 });
 
     let apiCallCount = 0;
-    const seenSessionIds = new Set<string>();
+    const bodySessionIds: Array<unknown> = [];
 
     await page.route("**/api/preview", async (route) => {
       apiCallCount += 1;
       const body = route.request().postDataJSON() as {
-        sessionId: string;
+        sessionId?: string;
         optionVariant: "primary" | "softer";
         frontPhoto: { dataUrl: string };
       };
-      seenSessionIds.add(body.sessionId);
+      bodySessionIds.push(body.sessionId);
 
       await route.fulfill({
         status: 200,
@@ -327,7 +327,8 @@ test.describe("BeardBrief full mobile flow", () => {
       page.getByRole("heading", { name: "Preview allowance used for this session" })
     ).toBeVisible();
     expect(apiCallCount).toBe(2);
-    expect(seenSessionIds.size).toBe(1);
+    // Client never sends sessionId in the JSON body; server owns session cookies.
+    expect(bodySessionIds.every((id) => id === undefined)).toBe(true);
   });
 
   test("preserves exhausted limits when editing preferences after failed generation", async ({
@@ -393,5 +394,149 @@ test.describe("BeardBrief full mobile flow", () => {
     await expect(
       page.getByRole("heading", { name: /Medium Rounded Beard/ })
     ).toBeVisible();
+  });
+
+  test("blocks direct navigation to /capture, /preferences, and /previews without consent", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    let previewCalls = 0;
+    await page.route("**/api/preview", async (route) => {
+      previewCalls += 1;
+      await route.abort();
+    });
+
+    for (const routePath of ["/capture", "/preferences", "/previews"]) {
+      await page.goto(routePath);
+      await expect(
+        page.getByRole("heading", { name: "Consent required before continuing" })
+      ).toBeVisible();
+      await expect(page.getByRole("link", { name: "Go to consent step" })).toBeVisible();
+      await expect(page.locator("#photo-upload-front")).toHaveCount(0);
+    }
+
+    expect(previewCalls).toBe(0);
+  });
+
+  test("displays accurate live Gemini disclosure before consent and before photo upload", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.route("**/api/health", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          status: "ok",
+          imageProvider: "gemini",
+          liveProviderConfigured: true,
+        }),
+      });
+    });
+
+    await page.goto("/start");
+    await expect(page.getByText("Live AI preview mode (Google Gemini)")).toBeVisible();
+    await expect(
+      page.getByText(/only your cropped, EXIF-stripped front photo/i)
+    ).toBeVisible();
+    await expect(
+      page.getByText(/does not store your input or output photos/i)
+    ).toBeVisible();
+    await expect(
+      page.getByText(/45° side reference photo stays on your device/i)
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Google's applicable data handling and retention terms/i)
+    ).toBeVisible();
+
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+
+    await expect(page).toHaveURL(/\/capture$/, { timeout: 15000 });
+    await expect(page.getByText("Live AI preview mode (Google Gemini)")).toBeVisible();
+  });
+
+  test("exposes /privacy and /terms from footer and manages standalone marketing consent revocation", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/");
+    await page.locator("footer").getByRole("link", { name: "Privacy" }).click();
+    await expect(page).toHaveURL(/\/privacy$/);
+    await expect(
+      page.getByRole("heading", { name: "BeardBrief Privacy Notice" })
+    ).toBeVisible();
+    await expect(page.getByText(/Legal Entity Name — Required/)).toBeVisible();
+    await expect(page.getByText(/45° side photo is never sent/i)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /United States \(US Privacy Notice/ })
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: /India \(DPDP Act/ })).toBeVisible();
+
+    // Standalone marketing consent starts unchecked, grants, and revokes immediately
+    const checkbox = page.getByRole("checkbox", {
+      name: /Allow optional marketing use of my photos/i,
+    });
+    await expect(checkbox).not.toBeChecked();
+    await expect(page.getByText("Not granted")).toBeVisible();
+
+    await checkbox.check();
+    await expect(
+      page.getByText("Granted for this session", { exact: true })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Revoke marketing consent" }).click();
+    await expect(checkbox).not.toBeChecked();
+    await expect(
+      page.getByText("Optional marketing consent revoked immediately.")
+    ).toBeVisible();
+
+    // Reload resets memory-only marketing consent to Not granted
+    await checkbox.check();
+    await page.reload();
+    await expect(
+      page.getByRole("checkbox", { name: /Allow optional marketing use of my photos/i })
+    ).not.toBeChecked();
+
+    // Terms page reachable from footer
+    await page.locator("footer").getByRole("link", { name: "Terms" }).click();
+    await expect(page).toHaveURL(/\/terms$/);
+    await expect(
+      page.getByRole("heading", { name: "BeardBrief Terms of Use" })
+    ).toBeVisible();
+    await expect(page.getByText(/18\+ only/i).first()).toBeVisible();
+    await expect(
+      page.getByText("[Governing Country / State — Required]", { exact: true })
+    ).toBeVisible();
+  });
+
+  test("serves hardened security headers on pages and no-store cache headers on APIs", async ({
+    page,
+  }) => {
+    const pageRes = await page.goto("/");
+    expect(pageRes).not.toBeNull();
+    const headers = pageRes!.headers();
+    expect(headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(headers["content-security-policy"]).toContain("object-src 'none'");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["referrer-policy"]).toBe("no-referrer");
+    expect(headers["permissions-policy"]).toContain("camera=(self)");
+    expect(headers["permissions-policy"]).toContain("microphone=()");
+
+    const healthRes = await page.request.get("/api/health");
+    expect(healthRes.status()).toBe(200);
+    expect(healthRes.headers()["cache-control"]).toContain("no-store");
+
+    const sessionRes = await page.request.get("/api/session");
+    expect(sessionRes.status()).toBe(200);
+    expect(sessionRes.headers()["cache-control"]).toContain("no-store");
+    expect(sessionRes.headers()["set-cookie"]).toContain("HttpOnly");
   });
 });

@@ -88,6 +88,29 @@ export function AppShell({ children, maxWidth = "narrow" }: AppShellProps) {
       <footer className="no-print border-t border-line bg-surface/80">
         <div className={`mx-auto flex w-full ${widthClass} flex-col gap-3 px-4 py-4`}>
           <RegionSelector />
+          <nav
+            aria-label="Legal and consent links"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2.5 text-xs font-medium text-ink"
+          >
+            <Link
+              href="/privacy"
+              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+            >
+              {FOOTER_COPY.privacyLink}
+            </Link>
+            <Link
+              href="/terms"
+              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+            >
+              {FOOTER_COPY.termsLink}
+            </Link>
+            <Link
+              href="/privacy#marketing-consent"
+              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+            >
+              {FOOTER_COPY.marketingConsentLink}
+            </Link>
+          </nav>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
             <span>{FOOTER_COPY.memoryPrivacy}</span>
             <span>{FOOTER_COPY.adultsOnly}</span>

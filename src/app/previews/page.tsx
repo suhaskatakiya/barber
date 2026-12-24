@@ -5,8 +5,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { CheckInPersonList } from "@/components/CheckInPersonList";
+import { ConsentGate } from "@/components/ConsentGate";
 import { PreviewCard } from "@/components/PreviewCard";
+import { PrivacyModeNotice } from "@/components/PrivacyModeNotice";
 import { PREVIEWS_COPY } from "@/content/copy";
+import { hasRequiredConsent } from "@/lib/consent";
 import {
   canRetryVariant,
   computePreviewInputKey,
@@ -73,6 +76,7 @@ export default function PreviewsPage() {
   const isMountedRef = useRef(true);
 
   const { front, side } = state.photos;
+  const consentGranted = hasRequiredConsent(state.consent);
   const currentInputKey = computePreviewInputKey(front, state.preferences);
   const allowanceExhausted = isRegularAllowanceExhausted({
     provider: state.previewProvider,
@@ -88,6 +92,18 @@ export default function PreviewsPage() {
   );
   const [retryingVariant, setRetryingVariant] = useState<PreviewVariant | null>(null);
   const [initialLoading, setInitialLoading] = useState(false);
+
+  const ensureServerSession = useCallback(async () => {
+    try {
+      await fetch("/api/session", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+    } catch {
+      // Fallback: POST /api/preview also resolves/sets the HttpOnly session cookie.
+    }
+  }, []);
 
   const requestVariant = useCallback(
     async (
@@ -105,11 +121,12 @@ export default function PreviewsPage() {
       try {
         response = await fetch("/api/preview", {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           // Send ONLY the front cropped photo; 45° side stays strictly on-device.
+          // Session identity is managed via server-issued HttpOnly cookie (never trusted from body).
           body: JSON.stringify({
-            sessionId: state.sessionId,
             consent: {
               isAdult18Plus: state.consent.isAdult18Plus,
               briefOnlyConsent: state.consent.briefOnlyConsent,
@@ -157,7 +174,7 @@ export default function PreviewsPage() {
 
       return payload;
     },
-    [front, state.sessionId, state.consent, state.preferences]
+    [front, state.consent, state.preferences]
   );
 
   const syncStoreFromSlots = useCallback(
@@ -223,6 +240,11 @@ export default function PreviewsPage() {
       let hitRegularCap = state.previewQuotaExhausted;
       let lastErrorMessage = PREVIEWS_COPY.errorBody;
 
+      // Bootstrap the server-managed HttpOnly cookie once before firing both
+      // parallel preview requests so Option A and Option B share one session.
+      await ensureServerSession();
+      if (!isMountedRef.current || requestId !== requestCounterRef.current) return;
+
       // Initial generation sends up to 2 regular calls (Option A + Option B).
       const results = await Promise.allSettled(
         PREVIEW_VARIANTS.map((variant) =>
@@ -274,6 +296,7 @@ export default function PreviewsPage() {
       front,
       side,
       currentInputKey,
+      ensureServerSession,
       requestVariant,
       state.previewProvider,
       state.previewQuotaExhausted,
@@ -396,6 +419,7 @@ export default function PreviewsPage() {
 
   useEffect(() => {
     if (
+      consentGranted &&
       front &&
       side &&
       state.previewStatus === "idle" &&
@@ -405,7 +429,22 @@ export default function PreviewsPage() {
       initialTriggeredRef.current = true;
       void generateInitial({ simulateError: false });
     }
-  }, [front, side, state.previewStatus, allowanceExhausted, generateInitial]);
+  }, [
+    consentGranted,
+    front,
+    side,
+    state.previewStatus,
+    allowanceExhausted,
+    generateInitial,
+  ]);
+
+  if (!consentGranted) {
+    return (
+      <ConsentGate>
+        <div />
+      </ConsentGate>
+    );
+  }
 
   if (!front || !side) {
     return (
@@ -462,6 +501,7 @@ export default function PreviewsPage() {
             <strong>{PREVIEWS_COPY.illustrativeBadge}:</strong>{" "}
             {PREVIEWS_COPY.beardOnlyNote}
           </p>
+          <PrivacyModeNotice compact />
         </header>
 
         {initialLoading && (
@@ -579,13 +619,16 @@ export default function PreviewsPage() {
                 }
 
                 if (slot.status === "error") {
+                  const isConsentRequired = slot.errorCode === "consent_required";
                   const isRetryingThis = retryingVariant === variant;
-                  const canRetryThis = canRetryVariant(slots, variant, {
-                    provider: state.previewProvider,
-                    retriesUsed: state.previewRetriesUsed,
-                    retryInFlight: retryingVariant !== null,
-                    quotaExhausted: state.previewQuotaExhausted,
-                  });
+                  const canRetryThis =
+                    !isConsentRequired &&
+                    canRetryVariant(slots, variant, {
+                      provider: state.previewProvider,
+                      retriesUsed: state.previewRetriesUsed,
+                      retryInFlight: retryingVariant !== null,
+                      quotaExhausted: state.previewQuotaExhausted,
+                    });
 
                   return (
                     <section
@@ -600,7 +643,14 @@ export default function PreviewsPage() {
                       <p className="text-xs leading-relaxed text-ink">
                         {slot.error || PREVIEWS_COPY.errorBody}
                       </p>
-                      {retryLimitHit ? (
+                      {isConsentRequired ? (
+                        <Link
+                          href="/start"
+                          className="mt-1 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover sm:w-auto"
+                        >
+                          Confirm consent on /start
+                        </Link>
+                      ) : retryLimitHit ? (
                         <p className="text-xs font-medium text-ink-muted">
                           {PREVIEWS_COPY.retryExhaustedNote}
                         </p>

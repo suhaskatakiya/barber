@@ -1,4 +1,5 @@
 import type { BeardPreferences, PreviewVariant } from "@/lib/types";
+import { sanitizeUserNotes } from "@/content/previewPrompts";
 import {
   CHECK_IN_PERSON_ITEMS,
   CHEEKLINE_OPTIONS,
@@ -9,20 +10,52 @@ import {
   type BeardShape,
 } from "@/content/terminology";
 import { getFeasibilityNote } from "@/lib/feasibility";
+import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  inspectImageDataUrl,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+  MAX_JSON_BODY_BYTES,
+  type AllowedImageMimeType,
+} from "@/lib/imageValidation";
 
-export const ALLOWED_IMAGE_MIME_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-] as const;
-export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
-
-export const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB decoded binary cap
-export const MAX_IMAGE_DIMENSION = 1024;
 export const MAX_SESSION_REGULAR_CALLS = 2;
 export const MAX_SESSION_RETRIES = 1;
 export const HARD_MAX_SESSION_CALLS = MAX_SESSION_REGULAR_CALLS + MAX_SESSION_RETRIES; // 3
 export const DEFAULT_DAILY_CAP = 20;
+
+export type SlotLifecycleStatus = "none" | "pending" | "succeeded" | "failed";
+
+export type QuotaFailureCode =
+  | "session_cap_exceeded"
+  | "retry_cap_exceeded"
+  | "daily_cap_exceeded"
+  | "variant_already_succeeded"
+  | "request_in_flight"
+  | "storage_unavailable"
+  | "storage_not_configured";
+
+export interface UsageSnapshot {
+  sessionCallsUsed: number;
+  maxSessionCalls: number;
+  retriesUsed: number;
+  retriesRemaining: number;
+  dailyCallsUsed: number;
+  dailyCap: number;
+  primaryStatus: SlotLifecycleStatus;
+  softerStatus: SlotLifecycleStatus;
+}
+
+export {
+  ALLOWED_IMAGE_MIME_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+  MAX_JSON_BODY_BYTES,
+};
+export type { AllowedImageMimeType };
+
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
 export type PreviewErrorCode =
@@ -31,9 +64,10 @@ export type PreviewErrorCode =
   | "image_too_large"
   | "image_dimensions_exceeded"
   | "consent_required"
-  | "session_cap_exceeded"
-  | "retry_cap_exceeded"
-  | "daily_cap_exceeded"
+  | "cross_origin_rejected"
+  | "origin_required"
+  | "rate_limit_exceeded"
+  | QuotaFailureCode
   | "timeout"
   | "blocked"
   | "empty_result"
@@ -55,98 +89,35 @@ export interface ParsedDataUrl {
   mimeType: AllowedImageMimeType;
   base64: string;
   byteLength: number;
+  width: number;
+  height: number;
 }
 
 export function parseAndValidateImageDataUrl(
   dataUrl: string
 ): { ok: true; value: ParsedDataUrl } | { ok: false; error: PreviewProviderError } {
-  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:")) {
+  const inspected = inspectImageDataUrl(dataUrl);
+  if (!inspected.ok) {
     return {
       ok: false,
       error: new PreviewProviderError(
-        "invalid_image_type",
-        "Please upload a JPEG, PNG, or WebP photo.",
-        400
+        inspected.code,
+        inspected.message,
+        inspected.httpStatus
       ),
     };
   }
 
-  const commaIndex = dataUrl.indexOf(",");
-  if (commaIndex === -1) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "invalid_image_type",
-        "Photo data could not be read. Please choose another image.",
-        400
-      ),
-    };
-  }
-
-  const header = dataUrl.slice(5, commaIndex).toLowerCase();
-  const base64 = dataUrl.slice(commaIndex + 1).replace(/\s+/g, "");
-
-  const match = header.match(/^([a-z0-9/+.-]+);base64$/);
-  const mimeType = match?.[1] as AllowedImageMimeType | undefined;
-
-  if (!mimeType || !ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "invalid_image_type",
-        "Only JPEG, PNG, and WebP photos are supported.",
-        400
-      ),
-    };
-  }
-
-  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "invalid_image_type",
-        "Photo encoding is invalid. Please re-select your photo.",
-        400
-      ),
-    };
-  }
-
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  const byteLength = Math.floor((base64.length * 3) / 4) - padding;
-
-  if (byteLength <= 0) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "invalid_image_type",
-        "Photo appears to be empty. Please choose another image.",
-        400
-      ),
-    };
-  }
-
-  if (byteLength > MAX_IMAGE_BYTES) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "image_too_large",
-        "Photo is too large to send. Please try a smaller image (under 4 MB).",
-        413
-      ),
-    };
-  }
-
-  return { ok: true, value: { mimeType, base64, byteLength } };
+  return { ok: true, value: inspected.value };
 }
 
 export interface ValidatedPreviewRequest {
-  sessionId: string;
   optionVariant: PreviewVariant;
   isRetry: boolean;
   frontImage: ParsedDataUrl;
   frontDataUrl: string;
-  width?: number;
-  height?: number;
+  width: number;
+  height: number;
   preferences: BeardPreferences;
 }
 
@@ -185,20 +156,7 @@ export function validatePreviewRequest(
     };
   }
 
-  // 2. Session ID validation
-  const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-  if (!sessionId || sessionId.length > 128 || !/^[A-Za-z0-9_-]+$/.test(sessionId)) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "invalid_request",
-        "Missing or invalid session identifier.",
-        400
-      ),
-    };
-  }
-
-  // 3. Variant & retry flags
+  // 2. Variant & retry flags (session identity is managed exclusively by HttpOnly cookie)
   const optionVariant = body.optionVariant;
   if (optionVariant !== "primary" && optionVariant !== "softer") {
     return {
@@ -231,22 +189,8 @@ export function validatePreviewRequest(
     return parsedImage;
   }
 
-  const width = typeof frontPhoto.width === "number" ? frontPhoto.width : undefined;
-  const height = typeof frontPhoto.height === "number" ? frontPhoto.height : undefined;
-
-  if (
-    (width !== undefined && (width <= 0 || width > MAX_IMAGE_DIMENSION)) ||
-    (height !== undefined && (height <= 0 || height > MAX_IMAGE_DIMENSION))
-  ) {
-    return {
-      ok: false,
-      error: new PreviewProviderError(
-        "image_dimensions_exceeded",
-        `Photo must be resized to at most ${MAX_IMAGE_DIMENSION}px on the longest side before sending.`,
-        400
-      ),
-    };
-  }
+  // Always rely on real server-parsed dimensions, never client-supplied values.
+  const { width, height } = parsedImage.value;
 
   // 5. Preferences validation
   const prefs = body.preferences as Record<string, unknown> | undefined;
@@ -268,12 +212,22 @@ export function validatePreviewRequest(
     };
   }
 
-  const notes = typeof prefs.notes === "string" ? prefs.notes.trim().slice(0, 300) : "";
+  const rawNotes = prefs.notes;
+  if (rawNotes !== undefined && typeof rawNotes !== "string") {
+    return {
+      ok: false,
+      error: new PreviewProviderError(
+        "invalid_request",
+        "Notes must be plain text.",
+        400
+      ),
+    };
+  }
+  const notes = typeof rawNotes === "string" ? sanitizeUserNotes(rawNotes) : "";
 
   return {
     ok: true,
     value: {
-      sessionId,
       optionVariant,
       isRetry,
       frontImage: parsedImage.value,
@@ -360,19 +314,14 @@ export function getTimeoutFromEnv(
   return Math.min(parsed, DEFAULT_TIMEOUT_MS);
 }
 
+/**
+ * Legacy compatibility wrapper kept for unit tests and local-dev inspection.
+ * Production quota enforcement uses PreviewQuotaStore / UpstashRedisQuotaStore.
+ */
 interface SessionUsage {
   totalCalls: number;
   retriesUsed: number;
   lastSeenAt: number;
-}
-
-export interface UsageSnapshot {
-  sessionCallsUsed: number;
-  maxSessionCalls: number;
-  retriesUsed: number;
-  retriesRemaining: number;
-  dailyCallsUsed: number;
-  dailyCap: number;
 }
 
 const MAX_TRACKED_SESSIONS = 1000;
@@ -488,6 +437,8 @@ export class PreviewGuardStore {
         retriesRemaining: Math.max(0, MAX_SESSION_RETRIES - updated.retriesUsed),
         dailyCallsUsed: dailyUsed + 1,
         dailyCap,
+        primaryStatus: "none",
+        softerStatus: "none",
       },
     };
   }
@@ -510,6 +461,8 @@ export class PreviewGuardStore {
       retriesRemaining: Math.max(0, MAX_SESSION_RETRIES - retriesUsed),
       dailyCallsUsed: dailyUsed,
       dailyCap,
+      primaryStatus: "none",
+      softerStatus: "none",
     };
   }
 
