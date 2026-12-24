@@ -116,6 +116,14 @@ npm run test:e2e   # Playwright mobile E2E tests
 - `src/lib/image.ts` — On-device canvas crop and EXIF-stripping re-encode.
 - `docs/image-provider-evaluation.md` — Blank comparison template for evaluating AI image services.
 
+## Production Documentation
+
+- [`docs/production-deployment-guide.md`](docs/production-deployment-guide.md) — Vercel deployment, custom domain, Redis verification, and recommended Vercel Firewall/WAF rules.
+- [`docs/production-environment-variables.md`](docs/production-environment-variables.md) — Complete env var reference, validation rules, and Gemini key requirements.
+- [`docs/production-readiness-checklist.md`](docs/production-readiness-checklist.md) — Pre-launch checklist separating local checks, mocked tests, unverified live services, owner actions, and legal items.
+- [`docs/production-security-audit.md`](docs/production-security-audit.md) — Security audit findings, dependency status (`0` vulnerabilities after Next.js `16.5.3` / Vitest `5.1.2` upgrade), and remaining limitations.
+- [`docs/image-provider-evaluation.md`](docs/image-provider-evaluation.md) — Gemini API data-handling research and evaluation template.
+
 ## Deploying to Vercel
 
 1. Push this repository to GitHub/GitLab/Bitbucket.

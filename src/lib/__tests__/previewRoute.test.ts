@@ -510,6 +510,7 @@ describe("POST /api/preview route", () => {
       path.join("src", "lib", "sessionHandler.ts"),
       path.join("src", "lib", "requestSecurity.ts"),
       path.join("src", "lib", "previewQuotaStore.ts"),
+      path.join("src", "lib", "productionConfig.ts"),
       path.join("src", "lib", "sessionCookie.ts"),
       path.join("src", "lib", "imageProvider", "server.ts"),
       path.join("src", "lib", "imageProvider", "gemini.ts"),

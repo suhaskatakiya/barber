@@ -5,6 +5,7 @@ import {
   isLiveProviderConfigured,
 } from "@/lib/imageProvider/server";
 import { getQuotaStoreConfigStatus } from "@/lib/previewQuotaStore";
+import { validateProductionConfig } from "@/lib/productionConfig";
 import { isSessionSigningConfigured } from "@/lib/sessionCookie";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 
@@ -15,6 +16,7 @@ export function GET() {
   const quotaStatus = getQuotaStoreConfigStatus(process.env, {
     liveProviderActive: liveProviderConfigured,
   });
+  const configReport = validateProductionConfig(process.env);
 
   return NextResponse.json(
     {
@@ -27,6 +29,7 @@ export function GET() {
       quotaStoreMode: quotaStatus.mode,
       durableQuotaConfigured: quotaStatus.durableConfigured,
       sessionSigningConfigured: isSessionSigningConfigured(),
+      liveConfigValid: configReport.readyForLiveProduction,
     },
     {
       headers: {

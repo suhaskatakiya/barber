@@ -264,6 +264,59 @@ describe("UpstashRedisQuotaStore", () => {
       expect(err instanceof Error ? err.message : "").not.toContain(FAKE_TOKEN);
     }
   });
+
+  it("executes consent record/get/revoke and session-mint Lua calls using hashed keys and no PII", async () => {
+    const rawSessionId = "raw_cookie_consent_session_value_99887766";
+    const responses = [
+      { result: "OK" },
+      { result: ["1", "2026-12-v1", "1766570000000"] },
+      { result: "OK" },
+      { result: ["0", "", ""] },
+      { result: 1 },
+      { result: 0 },
+    ];
+    let idx = 0;
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const payload = responses[idx++];
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const store = new UpstashRedisQuotaStore({
+      url: FAKE_URL,
+      token: FAKE_TOKEN,
+      fetchImpl: mockFetch,
+    });
+    const now = new Date("2026-12-24T12:00:00Z");
+
+    await store.recordConsent({ sessionId: rawSessionId, version: "2026-12-v1", now });
+    const granted = await store.getConsentStatus(rawSessionId);
+    expect(granted).toEqual({
+      granted: true,
+      version: "2026-12-v1",
+      grantedAtMs: 1766570000000,
+    });
+
+    await store.revokeConsent({ sessionId: rawSessionId, now });
+    const revoked = await store.getConsentStatus(rawSessionId);
+    expect(revoked).toEqual({
+      granted: false,
+      version: null,
+      grantedAtMs: null,
+    });
+
+    expect(await store.checkSessionMintAllowance({ perMinuteCap: 120, now })).toBe(true);
+    expect(await store.checkSessionMintAllowance({ perMinuteCap: 120, now })).toBe(false);
+
+    for (const [, init] of mockFetch.mock.calls) {
+      const sent = String(init?.body);
+      expect(sent).not.toContain(rawSessionId);
+      expect(sent).not.toContain(FAKE_TOKEN);
+    }
+    expect(mockFetch).toHaveBeenCalledTimes(6);
+  });
 });
 
 describe("resolvePreviewQuotaStore configuration guards", () => {
