@@ -111,10 +111,15 @@ export function PreviewCard({ option, selected, onSelect }: PreviewCardProps) {
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <span className="inline-flex items-center rounded-full border border-warn-line bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn-ink">
-            {PREVIEWS_COPY.illustrativeBadge}
-          </span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center rounded-full border border-warn-line bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn-ink">
+              {PREVIEWS_COPY.illustrativeBadge}
+            </span>
+            <span className="inline-flex items-center rounded-full border border-line bg-paper px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+              {option.variant === "primary" ? "Matches your picks" : "Softer grow-out"}
+            </span>
+          </div>
           <h2 className="mt-2 text-base font-semibold tracking-tight text-ink">
             {option.title}
           </h2>

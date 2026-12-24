@@ -32,7 +32,7 @@ export function RegionSelector() {
           id="region-select"
           value={state.region}
           onChange={(event) => setRegion(event.target.value as RegionCode)}
-          className="min-h-[38px] rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs font-medium text-ink shadow-xs transition hover:border-ink"
+          className="min-h-[44px] rounded-lg border border-line-strong bg-surface px-2.5 py-2 text-xs font-medium text-ink shadow-xs transition hover:border-ink"
         >
           {REGION_LIST.map((region) => (
             <option key={region.code} value={region.code}>

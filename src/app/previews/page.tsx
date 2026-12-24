@@ -506,7 +506,7 @@ export default function PreviewsPage() {
 
         {initialLoading && (
           <section aria-live="polite" aria-busy="true" className="flex flex-col gap-4">
-            <div className="rounded-2xl border border-line bg-surface p-5 text-center">
+            <div className="rounded-2xl border border-line bg-surface p-5 text-center shadow-xs">
               <div
                 aria-hidden="true"
                 className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-line border-t-accent"
@@ -518,8 +518,20 @@ export default function PreviewsPage() {
                 {PREVIEWS_COPY.loadingBody}
               </p>
             </div>
-            <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface/70" />
-            <div className="h-64 animate-pulse rounded-2xl border border-line bg-surface/70" />
+            {[0, 1].map((idx) => (
+              <div
+                key={idx}
+                aria-hidden="true"
+                className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4"
+              >
+                <div className="h-4 w-32 animate-pulse rounded bg-paper" />
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="aspect-[3/4] animate-pulse rounded-xl bg-paper" />
+                  <div className="aspect-[3/4] animate-pulse rounded-xl bg-paper" />
+                </div>
+                <div className="h-11 w-full animate-pulse rounded-xl bg-paper" />
+              </div>
+            ))}
           </section>
         )}
 
@@ -701,7 +713,7 @@ export default function PreviewsPage() {
                     <button
                       type="button"
                       onClick={() => void generateInitial({ simulateError: true })}
-                      className="text-xs font-medium text-ink-muted underline underline-offset-2 transition hover:text-ink"
+                      className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-ink-muted underline underline-offset-2 transition hover:text-ink"
                     >
                       {PREVIEWS_COPY.simulateErrorLabel}
                     </button>

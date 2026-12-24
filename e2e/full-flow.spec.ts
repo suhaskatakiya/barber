@@ -539,4 +539,138 @@ test.describe("BeardBrief full mobile flow", () => {
     expect(sessionRes.headers()["cache-control"]).toContain("no-store");
     expect(sessionRes.headers()["set-cookie"]).toContain("HttpOnly");
   });
+
+  test("has no horizontal overflow across 320px to 1440px viewports and supports print preview", async ({
+    page,
+  }) => {
+    const viewports = [
+      { width: 320, height: 640 },
+      { width: 375, height: 667 },
+      { width: 390, height: 844 },
+      { width: 430, height: 932 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1440, height: 900 },
+    ];
+
+    // Check public routes across every requested viewport
+    for (const routePath of ["/", "/start", "/privacy", "/terms"]) {
+      await page.goto(routePath);
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth + 1
+        );
+        expect(overflow, `Overflow on ${routePath} at ${vp.width}px`).toBe(false);
+      }
+    }
+
+    // Walk flow to /brief and verify responsive layout + print stylesheet
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/start");
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/);
+
+    const captureOverflow320 = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(captureOverflow320, "Overflow on /capture at 320px").toBe(false);
+
+    await page.locator("#photo-upload-front").setInputFiles(frontFixture);
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Continue to preferences" }).click();
+    await expect(page).toHaveURL(/\/preferences$/);
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1
+      );
+      expect(overflow, `Overflow on /preferences at ${vp.width}px`).toBe(false);
+    }
+
+    await page.getByRole("button", { name: "Generate previews" }).click();
+    await expect(page).toHaveURL(/\/previews$/);
+    await expect(page.getByRole("heading", { name: /Option A:/ })).toBeVisible();
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1
+      );
+      expect(overflow, `Overflow on /previews at ${vp.width}px`).toBe(false);
+    }
+
+    await page.getByRole("button", { name: "View printable brief" }).click();
+    await expect(page).toHaveURL(/\/brief$/);
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1
+      );
+      expect(overflow, `Overflow on /brief at ${vp.width}px`).toBe(false);
+    }
+
+    // Verify @media print hides interactive chrome and keeps brief content visible
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("button", { name: "Print / Save as PDF" })).toBeHidden();
+    await expect(page.getByText("Plain-language instruction")).toBeVisible();
+    await expect(page.getByText("Check in person before cutting")).toBeVisible();
+    await expect(page.getByText("Illustrative preview").first()).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+  });
+
+  test("stops active camera stream tracks immediately on Delete my photos", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const state = { stoppedCount: 0 };
+      (window as unknown as { __cameraState: typeof state }).__cameraState = state;
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: async () => {
+            const track = {
+              kind: "video",
+              stop: () => {
+                state.stoppedCount += 1;
+              },
+            };
+            return {
+              getTracks: () => [track],
+            };
+          },
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/start");
+    await page.getByRole("checkbox", { name: /18 years old or older/ }).check();
+    await page
+      .getByRole("checkbox", { name: /used only to create my barber brief/ })
+      .check();
+    await page.getByRole("button", { name: "Continue to photos" }).click();
+    await expect(page).toHaveURL(/\/capture$/);
+
+    // Upload a photo so Delete my photos is enabled, and open the camera stream on front card
+    await page.locator("#photo-upload-side").setInputFiles(sideFixture);
+    await page.getByRole("button", { name: "Use camera" }).first().click();
+    await expect(page.getByRole("button", { name: "Cancel camera" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Delete my photos" }).click();
+    await expect(page.getByRole("button", { name: "Cancel camera" })).toHaveCount(0);
+
+    const stoppedCount = await page.evaluate(
+      () =>
+        (window as unknown as { __cameraState: { stoppedCount: number } }).__cameraState
+          .stoppedCount
+    );
+    expect(stoppedCount).toBeGreaterThanOrEqual(1);
+  });
 });

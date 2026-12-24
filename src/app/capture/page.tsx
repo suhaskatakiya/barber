@@ -15,10 +15,12 @@ export default function CapturePage() {
   const router = useRouter();
   const { state, setPhoto, deletePhotos } = useAppStore();
   const [error, setError] = useState<string | null>(null);
+  const [cameraResetToken, setCameraResetToken] = useState(0);
 
   const hasFront = Boolean(state.photos.front);
   const hasSide = Boolean(state.photos.side);
   const hasAnyPhoto = hasFront || hasSide;
+  const readyCount = (hasFront ? 1 : 0) + (hasSide ? 1 : 0);
   const allowanceExhausted = isRegularAllowanceExhausted({
     provider: state.previewProvider,
     callsUsed: state.previewCallsUsed,
@@ -36,6 +38,7 @@ export default function CapturePage() {
   }
 
   function handleDeleteAll() {
+    setCameraResetToken((prev) => prev + 1);
     deletePhotos();
     setError(null);
   }
@@ -45,9 +48,14 @@ export default function CapturePage() {
       <AppShell>
         <div className="flex flex-col gap-5">
           <header className="flex flex-col gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-ink">
-              {CAPTURE_COPY.heading}
-            </h1>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
+                {CAPTURE_COPY.heading}
+              </h1>
+              <span className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums">
+                {readyCount}/2 ready
+              </span>
+            </div>
             <p className="text-sm leading-relaxed text-ink-muted">{CAPTURE_COPY.intro}</p>
             <PrivacyModeNotice compact />
             <p className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted">
@@ -81,6 +89,7 @@ export default function CapturePage() {
               title={CAPTURE_COPY.frontTitle}
               hint={CAPTURE_COPY.frontHint}
               photo={state.photos.front}
+              resetToken={cameraResetToken}
               onCapture={(photo) => {
                 setPhoto("front", photo);
                 if (error) setError(null);
@@ -92,6 +101,7 @@ export default function CapturePage() {
               title={CAPTURE_COPY.sideTitle}
               hint={CAPTURE_COPY.sideHint}
               photo={state.photos.side}
+              resetToken={cameraResetToken}
               onCapture={(photo) => {
                 setPhoto("side", photo);
                 if (error) setError(null);

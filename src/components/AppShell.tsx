@@ -18,7 +18,7 @@ export function AppShell({ children, maxWidth = "narrow" }: AppShellProps) {
   const widthClass = maxWidth === "wide" ? "max-w-2xl" : "max-w-lg";
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col overflow-x-clip">
       <header className="no-print sticky top-0 z-20 border-b border-line bg-paper/95 backdrop-blur">
         <div className={`mx-auto flex w-full ${widthClass} flex-col gap-2 px-4 py-3`}>
           <div className="flex items-center justify-between gap-3">
@@ -90,23 +90,23 @@ export function AppShell({ children, maxWidth = "narrow" }: AppShellProps) {
           <RegionSelector />
           <nav
             aria-label="Legal and consent links"
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2.5 text-xs font-medium text-ink"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-xs font-medium text-ink"
           >
             <Link
               href="/privacy"
-              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+              className="inline-flex min-h-[44px] items-center underline underline-offset-2 transition hover:text-accent"
             >
               {FOOTER_COPY.privacyLink}
             </Link>
             <Link
               href="/terms"
-              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+              className="inline-flex min-h-[44px] items-center underline underline-offset-2 transition hover:text-accent"
             >
               {FOOTER_COPY.termsLink}
             </Link>
             <Link
               href="/privacy#marketing-consent"
-              className="inline-flex min-h-[32px] items-center underline underline-offset-2 transition hover:text-accent"
+              className="inline-flex min-h-[44px] items-center underline underline-offset-2 transition hover:text-accent"
             >
               {FOOTER_COPY.marketingConsentLink}
             </Link>

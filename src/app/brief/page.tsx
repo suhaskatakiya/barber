@@ -69,18 +69,18 @@ export default function BriefPage() {
           >
             {BRIEF_COPY.printButton}
           </button>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
+          <div className="grid grid-cols-1 gap-2 min-[340px]:grid-cols-2 sm:flex">
             <button
               type="button"
               onClick={handleDeletePhotos}
-              className="min-h-[46px] rounded-xl border border-danger-line bg-danger-soft px-3 text-sm font-semibold whitespace-nowrap text-danger transition hover:bg-danger/10 sm:px-4"
+              className="min-h-[46px] rounded-xl border border-danger-line bg-danger-soft px-3 text-xs font-semibold text-danger transition hover:bg-danger/10 sm:px-4 sm:text-sm sm:whitespace-nowrap"
             >
               {BRIEF_COPY.deletePhotosButton}
             </button>
             <button
               type="button"
               onClick={handleStartOver}
-              className="min-h-[46px] rounded-xl border border-line-strong bg-surface px-3 text-sm font-medium whitespace-nowrap text-ink transition hover:bg-paper sm:px-4"
+              className="min-h-[46px] rounded-xl border border-line-strong bg-surface px-3 text-xs font-medium text-ink transition hover:bg-paper sm:px-4 sm:text-sm sm:whitespace-nowrap"
             >
               {BRIEF_COPY.startOverButton}
             </button>

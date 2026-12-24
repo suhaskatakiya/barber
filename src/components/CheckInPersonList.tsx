@@ -28,7 +28,7 @@ export function CheckInPersonList({
           <li key={item} className="flex items-start gap-2.5 leading-snug">
             <span
               aria-hidden="true"
-              className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+              className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-line-strong bg-paper print:border-ink"
             />
             <span>{item}</span>
           </li>

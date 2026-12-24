@@ -34,7 +34,11 @@ function OptionGroup<T extends string>({
   return (
     <fieldset className="flex flex-col gap-2.5">
       <legend className="text-sm font-semibold tracking-tight text-ink">{legend}</legend>
-      <div className={`grid gap-2 ${columns === 2 ? "grid-cols-2" : "grid-cols-1"}`}>
+      <div
+        className={`grid gap-2 ${
+          columns === 2 ? "grid-cols-1 min-[360px]:grid-cols-2" : "grid-cols-1"
+        }`}
+      >
         {options.map((option) => {
           const isSelected = option.value === value;
           return (
@@ -74,6 +78,15 @@ export default function PreferencesPage() {
   const { preferences } = state;
 
   const remaining = PREFERENCES_COPY.maxNotesChars - preferences.notes.length;
+  const selectedLength =
+    LENGTH_OPTIONS.find((item) => item.value === preferences.length)?.label ??
+    preferences.length;
+  const selectedShape =
+    SHAPE_OPTIONS.find((item) => item.value === preferences.shape)?.label ??
+    preferences.shape;
+  const selectedUpkeep =
+    UPKEEP_OPTIONS.find((item) => item.value === preferences.upkeep)?.label ??
+    preferences.upkeep;
   const allowanceExhausted = isRegularAllowanceExhausted({
     provider: state.previewProvider,
     callsUsed: state.previewCallsUsed,
@@ -174,6 +187,14 @@ export default function PreferencesPage() {
             <p id="barber-notes-hint" className="text-xs text-ink-muted">
               {PREFERENCES_COPY.notesHint} ({remaining} characters left)
             </p>
+          </div>
+
+          <div
+            aria-live="polite"
+            className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs text-ink-muted"
+          >
+            <span className="font-semibold text-ink">Current summary:</span>{" "}
+            {selectedLength} · {selectedShape} · {selectedUpkeep}
           </div>
 
           <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse">

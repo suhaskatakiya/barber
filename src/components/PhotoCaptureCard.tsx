@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CAPTURE_COPY } from "@/content/copy";
 import { captureVideoFrameToMemoryPhoto, processFileToMemoryPhoto } from "@/lib/image";
 import type { CapturedPhoto, PhotoAngle } from "@/lib/types";
@@ -10,6 +10,8 @@ interface PhotoCaptureCardProps {
   title: string;
   hint: string;
   photo: CapturedPhoto | null;
+  /** Increment to force-stop any open camera stream immediately (e.g. on Delete my photos). */
+  resetToken?: number;
   onCapture: (photo: CapturedPhoto) => void;
 }
 
@@ -18,31 +20,68 @@ export function PhotoCaptureCard({
   title,
   hint,
   photo,
+  resetToken = 0,
   onCapture,
 }: PhotoCaptureCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mountedRef = useRef(true);
+  const cameraRequestIdRef = useRef(0);
 
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [startingCamera, setStartingCamera] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function stopCamera() {
+  const stopCameraTracks = useCallback(() => {
+    cameraRequestIdRef.current += 1;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
-    setCameraOpen(false);
-  }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
 
+  const stopCamera = useCallback(() => {
+    stopCameraTracks();
+    if (mountedRef.current) {
+      setCameraOpen(false);
+      setStartingCamera(false);
+    }
+  }, [stopCameraTracks]);
+
+  // Ensure tracks always stop on unmount, tab hide, or page navigation.
   useEffect(() => {
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
+    mountedRef.current = true;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopCamera();
       }
     };
-  }, []);
+    const handlePageHide = () => {
+      stopCameraTracks();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+      stopCameraTracks();
+    };
+  }, [stopCamera, stopCameraTracks]);
+
+  // Immediately stop any active camera stream when parent signals photo deletion/reset.
+  useEffect(() => {
+    if (resetToken === 0) return;
+    stopCamera();
+  }, [resetToken, stopCamera]);
 
   async function handleOpenCamera() {
     setError(null);
@@ -55,6 +94,10 @@ export function PhotoCaptureCard({
       return;
     }
 
+    stopCameraTracks();
+    const requestId = ++cameraRequestIdRef.current;
+    setStartingCamera(true);
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -64,17 +107,31 @@ export function PhotoCaptureCard({
         },
         audio: false,
       });
+
+      // If unmounted, deleted, or superseded while permission dialog was open, release immediately.
+      if (!mountedRef.current || requestId !== cameraRequestIdRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
       setCameraOpen(true);
+      setStartingCamera(false);
 
       requestAnimationFrame(() => {
-        if (videoRef.current) {
+        if (videoRef.current && streamRef.current === stream) {
           videoRef.current.srcObject = stream;
-          void videoRef.current.play();
+          void videoRef.current.play().catch(() => {
+            // Autoplay interruption is handled gracefully by user interaction.
+          });
         }
       });
     } catch {
-      setError(CAPTURE_COPY.cameraUnavailable);
+      if (mountedRef.current && requestId === cameraRequestIdRef.current) {
+        setStartingCamera(false);
+        setCameraOpen(false);
+        setError(CAPTURE_COPY.cameraUnavailable);
+      }
     }
   }
 
@@ -89,7 +146,9 @@ export function PhotoCaptureCard({
     } catch {
       setError(CAPTURE_COPY.processingError);
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -102,12 +161,18 @@ export function PhotoCaptureCard({
     setBusy(true);
     try {
       const captured = await processFileToMemoryPhoto(file, angle);
-      onCapture(captured);
+      if (mountedRef.current) {
+        onCapture(captured);
+      }
       stopCamera();
     } catch {
-      setError(CAPTURE_COPY.processingError);
+      if (mountedRef.current) {
+        setError(CAPTURE_COPY.processingError);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   }
 
@@ -116,10 +181,10 @@ export function PhotoCaptureCard({
   return (
     <section
       aria-labelledby={`capture-heading-${angle}`}
-      className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4"
+      className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-xs sm:p-4"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <h2
             id={`capture-heading-${angle}`}
             className="text-base font-semibold tracking-tight text-ink"
@@ -146,6 +211,9 @@ export function PhotoCaptureCard({
               className="h-full w-full -scale-x-100 object-cover"
             />
             <FramingOverlay angle={angle} />
+            <p className="pointer-events-none absolute inset-x-2 bottom-2 rounded-lg bg-ink/75 px-2.5 py-1 text-center text-[10px] font-medium text-white">
+              {CAPTURE_COPY.retakeCameraHint}
+            </p>
           </>
         ) : photo ? (
           <>
@@ -159,17 +227,27 @@ export function PhotoCaptureCard({
         ) : (
           <div className="relative flex h-full w-full flex-col items-center justify-center p-4 text-center">
             <FramingOverlay angle={angle} />
-            <p className="relative z-10 mt-auto rounded-full bg-surface/90 px-3 py-1 text-xs font-medium text-ink-muted shadow-xs">
+            <p className="relative z-10 mt-auto rounded-full bg-surface/95 px-3 py-1 text-xs font-medium text-ink-muted shadow-xs">
               {angle === "front" ? "Center face in oval" : "Turn head 45° inside oval"}
             </p>
           </div>
         )}
       </div>
 
+      {busy && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-line bg-paper px-3 py-2 text-xs font-medium text-ink-muted"
+        >
+          {CAPTURE_COPY.processingPhoto}
+        </p>
+      )}
+
       {error && (
         <p
           role="alert"
-          className="rounded-lg border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn-ink"
+          className="rounded-lg border border-warn-line bg-warn-soft px-3 py-2 text-xs leading-relaxed text-warn-ink"
         >
           {error}
         </p>
@@ -190,14 +268,14 @@ export function PhotoCaptureCard({
             type="button"
             onClick={handleTakeShot}
             disabled={busy}
-            className="min-h-[44px] rounded-xl bg-accent px-4 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
+            className="min-h-[44px] rounded-xl bg-accent px-3 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
           >
             {CAPTURE_COPY.captureShot}
           </button>
           <button
             type="button"
             onClick={stopCamera}
-            className="min-h-[44px] rounded-xl border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition hover:bg-paper"
+            className="min-h-[44px] rounded-xl border border-line-strong bg-surface px-3 text-sm font-medium text-ink transition hover:bg-paper"
           >
             {CAPTURE_COPY.cancelCamera}
           </button>
@@ -206,15 +284,15 @@ export function PhotoCaptureCard({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={handleOpenCamera}
-            disabled={busy}
-            className="min-h-[44px] rounded-xl bg-accent px-3 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
+            onClick={() => void handleOpenCamera()}
+            disabled={busy || startingCamera}
+            className="min-h-[44px] rounded-xl bg-accent px-2.5 text-sm font-semibold text-white transition hover:bg-accent-hover disabled:opacity-60"
           >
-            {CAPTURE_COPY.openCamera}
+            {startingCamera ? CAPTURE_COPY.openingCamera : CAPTURE_COPY.openCamera}
           </button>
           <label
             htmlFor={fileInputId}
-            className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-line-strong bg-surface px-3 text-sm font-medium text-ink transition hover:bg-paper focus-within:ring-2 focus-within:ring-accent"
+            className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-line-strong bg-surface px-2.5 text-center text-sm font-medium text-ink transition hover:bg-paper focus-within:ring-2 focus-within:ring-accent"
           >
             {photo ? CAPTURE_COPY.replacePhoto : CAPTURE_COPY.uploadFallback}
           </label>

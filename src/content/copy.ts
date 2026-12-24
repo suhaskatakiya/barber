@@ -87,12 +87,15 @@ export const CAPTURE_COPY = {
   sideHint:
     "Turn your head halfway to either side so your jawline and cheek are visible. Stays on your device.",
   openCamera: "Use camera",
+  openingCamera: "Starting camera…",
   captureShot: "Take photo",
   cancelCamera: "Cancel camera",
   uploadFallback: "Choose photo",
   replacePhoto: "Replace",
+  retakeCameraHint: "Preview is mirrored; saved photo keeps true orientation.",
+  processingPhoto: "Cropping & stripping EXIF metadata on device…",
   cameraUnavailable:
-    "Camera access isn't available here. Please choose a photo from your device instead.",
+    "Camera access isn't available here (check browser permissions or HTTPS). Please choose a photo from your device instead.",
   processingError:
     "Could not process that image. Please try a standard JPEG, PNG, or WebP photo.",
   croppedBadge: "EXIF stripped · In memory",
