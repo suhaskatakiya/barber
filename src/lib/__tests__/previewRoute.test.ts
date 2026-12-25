@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
+import { handleConsentPost } from "@/lib/consentHandler";
 import { DEFAULT_PREFERENCES } from "@/lib/brief";
-import { makeJpegBuffer, makePngBuffer } from "@/lib/__tests__/imageFixtures";
 import {
   DEFAULT_GEMINI_IMAGE_MODEL,
   getGeminiModelFromEnv,
   MAX_OUTPUT_IMAGE_BYTES,
 } from "@/lib/imageProvider/gemini";
-import { handleConsentPost } from "@/lib/consentHandler";
+import { getConfiguredProviderName } from "@/lib/imageProvider/server";
 import { MAX_JSON_BODY_BYTES } from "@/lib/previewGuards";
 import { handlePreviewPost } from "@/lib/previewHandler";
 import { InMemoryPreviewQuotaStore } from "@/lib/previewQuotaStore";
@@ -16,8 +17,18 @@ import { handleSessionGet } from "@/lib/sessionHandler";
 
 const FAKE_SECRET = "TEST_FAKE_GEMINI_KEY_987654321";
 const TEST_ORIGIN = "http://127.0.0.1:3000";
-const FRONT_DATA_URL = `data:image/jpeg;base64,${makeJpegBuffer(600, 800).toString("base64")}`;
-const EDITED_B64 = makePngBuffer(600, 800).toString("base64");
+const REAL_JPEG_BUF = await sharp({
+  create: { width: 600, height: 800, channels: 3, background: { r: 70, g: 90, b: 80 } },
+})
+  .jpeg({ quality: 80 })
+  .toBuffer();
+const REAL_PNG_BUF = await sharp({
+  create: { width: 600, height: 800, channels: 3, background: { r: 80, g: 100, b: 90 } },
+})
+  .png()
+  .toBuffer();
+const FRONT_DATA_URL = `data:image/jpeg;base64,${REAL_JPEG_BUF.toString("base64")}`;
+const EDITED_B64 = REAL_PNG_BUF.toString("base64");
 
 function makeRequest(body: unknown, cookie?: string): Request {
   return new Request(`${TEST_ORIGIN}/api/preview`, {
@@ -506,6 +517,7 @@ describe("POST /api/preview route", () => {
     const serverOnlyPaths = [
       path.join("src", "app", "api"),
       path.join("src", "lib", "previewHandler.ts"),
+      path.join("src", "lib", "imageDecodeServer.ts"),
       path.join("src", "lib", "consentHandler.ts"),
       path.join("src", "lib", "sessionHandler.ts"),
       path.join("src", "lib", "requestSecurity.ts"),
@@ -536,6 +548,51 @@ describe("POST /api/preview route", () => {
       expect(content, `${relative} must not reference SESSION_SECRET`).not.toContain(
         "SESSION_SECRET"
       );
+      expect(
+        content,
+        `${relative} must not reference NEXT_PUBLIC_IMAGE_PROVIDER`
+      ).not.toContain("NEXT_PUBLIC_IMAGE_PROVIDER");
     }
+  });
+
+  it("ignores legacy NEXT_PUBLIC_IMAGE_PROVIDER and selects provider exclusively server-side", () => {
+    expect(
+      getConfiguredProviderName({
+        NEXT_PUBLIC_IMAGE_PROVIDER: "gemini",
+        GEMINI_API_KEY: FAKE_SECRET,
+      })
+    ).toBe("mock");
+    expect(
+      getConfiguredProviderName({
+        IMAGE_PROVIDER: "gemini",
+        GEMINI_API_KEY: FAKE_SECRET,
+      })
+    ).toBe("gemini");
+  });
+
+  it("rejects header-only fake JPEG bytes on POST /api/preview before calling Gemini", async () => {
+    const store = new InMemoryPreviewQuotaStore();
+    const env = { IMAGE_PROVIDER: "gemini", GEMINI_API_KEY: FAKE_SECRET };
+    const cookie = await grantConsentCookie(store, env);
+    const mockFetch = vi.fn<typeof fetch>();
+    const fakeHeaderOnly = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x03,
+      0x20, 0x02, 0x58, 0x03, 0x01, 0x22, 0x00, 0xff, 0xd9,
+    ]);
+
+    const res = await handlePreviewPost(
+      makeRequest(
+        validBody({
+          frontPhoto: {
+            dataUrl: `data:image/jpeg;base64,${fakeHeaderOnly.toString("base64")}`,
+          },
+        }),
+        cookie
+      ),
+      { env, quotaStore: store, fetchImpl: mockFetch }
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("invalid_image_type");
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

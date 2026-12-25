@@ -23,7 +23,6 @@ See `.env.example` for commented local templates.
 | `SESSION_CREATE_PER_MIN_CAP`    | Optional                              | No                   | Server-only | `120`                          | Positive integer softly capping brand-new anonymous sessions created per UTC minute (no IPs stored).                                |
 | `NEXT_PUBLIC_SUPABASE_URL`      | Optional (unused currently)           | No                   | Public      | _(none)_                       | App runs cleanly without Supabase.                                                                                                  |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional (unused currently)           | Public anon key      | Public      | _(none)_                       | App runs cleanly without Supabase.                                                                                                  |
-| `NEXT_PUBLIC_IMAGE_PROVIDER`    | Legacy fallback                       | No                   | Public      | `mock`                         | Server `IMAGE_PROVIDER` always takes precedence. Safe to omit.                                                                      |
 
 ---
 

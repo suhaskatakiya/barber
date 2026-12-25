@@ -20,7 +20,8 @@
     "@supabase/supabase-js": "^2.49.4",
     "next": "^16.5.3",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",

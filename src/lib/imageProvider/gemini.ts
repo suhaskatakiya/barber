@@ -2,6 +2,7 @@ import {
   buildBeardEditPrompt,
   PREVIEW_SYSTEM_INSTRUCTION,
 } from "@/content/previewPrompts";
+import { decodeAndVerifyOutputImageBuffer } from "@/lib/imageDecodeServer";
 import { detectImageFormat } from "@/lib/imageValidation";
 import {
   ALLOWED_IMAGE_MIME_TYPES,
@@ -78,7 +79,9 @@ function normalizeImageMimeType(raw?: string): AllowedImageMimeType | null {
     : null;
 }
 
-export function extractEditedImageFromGeminiResponse(payload: unknown): string {
+export async function extractEditedImageFromGeminiResponse(
+  payload: unknown
+): Promise<string> {
   if (!payload || typeof payload !== "object") {
     throw new PreviewProviderError(
       "empty_result",
@@ -148,7 +151,14 @@ export function extractEditedImageFromGeminiResponse(payload: unknown): string {
       }
       const detected = detectImageFormat(outputBytes);
       if (detected && detected === mimeType) {
-        return `data:${mimeType};base64,${base64}`;
+        const decodedOk = await decodeAndVerifyOutputImageBuffer(
+          outputBytes,
+          mimeType,
+          MAX_OUTPUT_IMAGE_BYTES
+        );
+        if (decodedOk) {
+          return `data:${mimeType};base64,${base64}`;
+        }
       }
     }
   }
@@ -270,7 +280,7 @@ export async function editSingleBeardPreviewWithGemini(params: {
     );
   }
 
-  const editedImageUrl = extractEditedImageFromGeminiResponse(json);
+  const editedImageUrl = await extractEditedImageFromGeminiResponse(json);
 
   return {
     id: meta.id,

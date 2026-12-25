@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildBeardEditPrompt,
@@ -11,7 +12,6 @@ import {
   handleConsentGet,
   handleConsentPost,
 } from "@/lib/consentHandler";
-import { makeJpegBuffer } from "@/lib/__tests__/imageFixtures";
 import { handlePreviewPost } from "@/lib/previewHandler";
 import { InMemoryPreviewQuotaStore } from "@/lib/previewQuotaStore";
 import { verifySameOriginRequest } from "@/lib/requestSecurity";
@@ -19,7 +19,12 @@ import { handleSessionGet } from "@/lib/sessionHandler";
 
 const TEST_ORIGIN = "http://127.0.0.1:3000";
 const PROD_ORIGIN = "https://beardbrief.example";
-const FRONT_DATA_URL = `data:image/jpeg;base64,${makeJpegBuffer(600, 800).toString("base64")}`;
+const REAL_JPEG_BUF = await sharp({
+  create: { width: 600, height: 800, channels: 3, background: { r: 70, g: 90, b: 80 } },
+})
+  .jpeg({ quality: 80 })
+  .toBuffer();
+const FRONT_DATA_URL = `data:image/jpeg;base64,${REAL_JPEG_BUF.toString("base64")}`;
 
 function extractCookiePair(res: Response): string {
   const setCookie = res.headers.get("set-cookie");

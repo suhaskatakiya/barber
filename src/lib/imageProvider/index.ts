@@ -4,15 +4,10 @@ import type { ImageProvider } from "./types";
 export type { GeneratePreviewsInput, ImageProvider } from "./types";
 
 /**
- * Env-selected image provider factory.
- * Defaults safely to `mockImageProvider` when no remote provider is configured.
+ * Client-safe image provider accessor.
+ * Live provider selection is strictly server-side via IMAGE_PROVIDER in API routes;
+ * client bundles always resolve to the local mock provider.
  */
 export function getImageProvider(): ImageProvider {
-  const configured = (process.env.NEXT_PUBLIC_IMAGE_PROVIDER || "mock").toLowerCase();
-
-  switch (configured) {
-    case "mock":
-    default:
-      return mockImageProvider;
-  }
+  return mockImageProvider;
 }

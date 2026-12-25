@@ -40,6 +40,7 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  serverExternalPackages: ["sharp"],
   images: {
     unoptimized: true,
   },

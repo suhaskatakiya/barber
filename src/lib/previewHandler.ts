@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { CONSENT_VERSION } from "@/lib/consent";
+import { decodeAndVerifyImageBuffer } from "@/lib/imageDecodeServer";
 import {
   editSingleBeardPreviewWithGemini,
   getGeminiModelFromEnv,
@@ -117,6 +118,25 @@ export async function handlePreviewPost(
 
   const { optionVariant, isRetry, frontImage, frontDataUrl, preferences } =
     validation.value;
+
+  // Full server-side pixel decode verifies the uploaded image is genuinely valid,
+  // uncorrupted, non-animated, and within dimension/pixel-bomb limits before any
+  // provider call (including mock mode).
+  const decodedCheck = await decodeAndVerifyImageBuffer(
+    Buffer.from(frontImage.base64, "base64"),
+    frontImage.mimeType
+  );
+  if (!decodedCheck.ok) {
+    return jsonNoStore(
+      {
+        error: {
+          code: decodedCheck.code,
+          message: decodedCheck.message,
+        },
+      },
+      decodedCheck.httpStatus
+    );
+  }
 
   // Always resolve session identity from the server-managed HttpOnly cookie.
   const session = resolveServerSession(request, env);

@@ -27,7 +27,9 @@ Every item explicitly notes its real verification status:
 - [x] Session-bound server consent (`GET`/`POST`/`DELETE /api/consent`, `CONSENT_VERSION`) required before `POST /api/preview`; spoofed `body.consent` rejected (`403`) — **Implemented & tested locally**
 - [x] Same-origin CSRF & Fetch Metadata verification (`Origin`, `Referer`, `Sec-Fetch-Site`) on `/api/preview`, `/api/consent`, and `/api/session` — **Implemented & tested locally**
 - [x] Rolling per-minute global session-mint cap (`SESSION_CREATE_PER_MIN_CAP`, no IPs stored) — **Implemented & tested locally**
-- [x] Binary image magic-byte, MIME-match, real header dimension (`<=1024px`), `4 MB` decoded cap, `6 MB` JSON body cap, `10 MB` Gemini output cap — **Implemented & tested locally**
+- [x] Binary image magic-byte, MIME-match, **full `sharp` pixel decoding** (`L-1`), real dimension (`<=1024px`), `4 MB` decoded cap, `6 MB` JSON body cap, `10 MB` Gemini output cap — **Implemented & tested locally**
+- [x] Legacy `NEXT_PUBLIC_IMAGE_PROVIDER` removed (`L-3`); camera stream cleanup verified (`L-2`) — **Implemented & tested locally**
+- [x] Guarded manual Gemini live-test script (`scripts/verify-gemini-live.mjs`), real-device guide, customer/barber validation kit, and owner checklist created — **Prepared in `docs/PHASE_6_*.md`**
 - [x] HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `COOP`, prod `HSTS`) + `Cache-Control: no-store` on API routes — **Implemented & tested locally**
 - [x] Production config validator (`src/lib/productionConfig.ts`) checks required env vars without leaking values; `GET /api/health` exposes only `liveConfigValid` boolean — **Implemented & tested locally**
 - [x] Redacted operational logging only (status, duration, code; zero images/prompts/cookies/keys) — **Implemented & tested locally**
