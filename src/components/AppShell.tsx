@@ -35,13 +35,9 @@ export function AppShell({ children, maxWidth = "narrow" }: AppShellProps) {
               <span>{BRAND_NAME}</span>
             </Link>
 
-            {activeStepIndex >= 0 ? (
+            {activeStepIndex >= 0 && (
               <span className="text-xs font-medium text-ink-muted tabular-nums">
                 Step {activeStepIndex + 1} of {FLOW_STEPS.length}
-              </span>
-            ) : (
-              <span className="text-xs font-medium text-ink-muted">
-                {FOOTER_COPY.adultsOnly}
               </span>
             )}
           </div>
