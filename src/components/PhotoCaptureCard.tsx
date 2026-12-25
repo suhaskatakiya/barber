@@ -181,23 +181,23 @@ export function PhotoCaptureCard({
   return (
     <section
       aria-labelledby={`capture-heading-${angle}`}
-      className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-xs sm:p-4"
+      className="flex h-full flex-col gap-3 rounded-2xl border border-line bg-surface p-4 shadow-xs"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-1 flex-col gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2
             id={`capture-heading-${angle}`}
             className="text-base font-semibold tracking-tight text-ink"
           >
             {title}
           </h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">{hint}</p>
+          {photo && (
+            <span className="shrink-0 rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent">
+              {CAPTURE_COPY.croppedBadge}
+            </span>
+          )}
         </div>
-        {photo && (
-          <span className="shrink-0 rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent">
-            {CAPTURE_COPY.croppedBadge}
-          </span>
-        )}
+        <p className="text-xs leading-relaxed text-pretty text-ink-muted">{hint}</p>
       </div>
 
       <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-dashed border-line-strong bg-paper">

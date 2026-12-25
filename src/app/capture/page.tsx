@@ -45,7 +45,7 @@ export default function CapturePage() {
 
   return (
     <ConsentGate>
-      <AppShell>
+      <AppShell maxWidth="wide">
         <div className="flex flex-col gap-5">
           <header className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
