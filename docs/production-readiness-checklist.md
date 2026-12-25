@@ -67,6 +67,7 @@ Every item explicitly notes its real verification status:
 
 ## 6. Vercel Deployment
 
-- [x] Next.js `16.5.3` build & dynamic API routes verified locally — **Implemented & tested locally**
-- [ ] Import repository into Vercel, set env vars & canonical `APP_ORIGIN`, deploy — **Awaiting owner configuration**
-- [ ] Verify live `/api/health` (`liveConfigValid: true`, `durableQuotaConfigured: true`, `sessionSigningConfigured: true`), CSP/HSTS headers, and disabled raw body logging — **Verified against a live external service: NOT YET**
+- [x] Next.js `16.5.3` build, explicit `runtime = "nodejs"` on all 4 API routes, `sharp` externalized, and health handler (`status: "ok" | "degraded"`) verified locally — **Implemented & tested locally**
+- [x] Phase 7 deployment, Upstash, env matrix, staging smoke-test, and monitoring/rollback docs created (`docs/PHASE_7_*.md`) — **Prepared (awaiting authorization)**
+- [ ] Push to private GitHub repo, import into Vercel, enable **Deployment Protection**, set Preview/Staging env vars & canonical `APP_ORIGIN`, deploy staging — **Awaiting owner authorization & configuration**
+- [ ] Verify live staging `/api/health` (`status: "ok"`, `liveConfigValid: true`, `durableQuotaConfigured: true`, `sessionSigningConfigured: true`), CSP/HSTS headers, and disabled raw body logging — **Not tested (no deployment yet)**

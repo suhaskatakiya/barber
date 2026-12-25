@@ -517,6 +517,7 @@ describe("POST /api/preview route", () => {
     const serverOnlyPaths = [
       path.join("src", "app", "api"),
       path.join("src", "lib", "previewHandler.ts"),
+      path.join("src", "lib", "healthHandler.ts"),
       path.join("src", "lib", "imageDecodeServer.ts"),
       path.join("src", "lib", "consentHandler.ts"),
       path.join("src", "lib", "sessionHandler.ts"),

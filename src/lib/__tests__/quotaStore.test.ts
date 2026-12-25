@@ -317,6 +317,43 @@ describe("UpstashRedisQuotaStore", () => {
     }
     expect(mockFetch).toHaveBeenCalledTimes(6);
   });
+
+  it("handles Upstash request timeout (AbortError) cleanly as 503 storage_unavailable", async () => {
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener("abort", () => {
+            const err = new Error(`Aborted ${FAKE_TOKEN}`);
+            err.name = "AbortError";
+            reject(err);
+          });
+        })
+    );
+
+    const store = new UpstashRedisQuotaStore({
+      url: FAKE_URL,
+      token: FAKE_TOKEN,
+      fetchImpl: mockFetch,
+      timeoutMs: 25,
+    });
+
+    try {
+      await store.checkAndReserve({
+        sessionId: "sess_timeout",
+        optionVariant: "primary",
+        isRetry: false,
+        dailyCap: 10,
+      });
+      expect.fail("Expected QuotaStoreError");
+    } catch (err) {
+      expect(err).toMatchObject({
+        code: "storage_unavailable",
+        httpStatus: 503,
+      });
+      expect(err instanceof Error ? err.message : "").not.toContain(FAKE_TOKEN);
+    }
+  });
 });
 
 describe("resolvePreviewQuotaStore configuration guards", () => {

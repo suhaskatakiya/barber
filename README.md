@@ -119,6 +119,7 @@ npm run test:e2e   # Playwright mobile E2E tests
 ## Production Documentation
 
 - [`docs/production-deployment-guide.md`](docs/production-deployment-guide.md) — Vercel deployment, custom domain, Redis verification, and recommended Vercel Firewall/WAF rules.
+- [`docs/PHASE_7_VERCEL_DEPLOYMENT_GUIDE.md`](docs/PHASE_7_VERCEL_DEPLOYMENT_GUIDE.md), [`docs/PHASE_7_UPSTASH_SETUP_GUIDE.md`](docs/PHASE_7_UPSTASH_SETUP_GUIDE.md), [`docs/PHASE_7_ENVIRONMENT_CONFIGURATION.md`](docs/PHASE_7_ENVIRONMENT_CONFIGURATION.md), [`docs/PHASE_7_STAGING_TEST_PLAN.md`](docs/PHASE_7_STAGING_TEST_PLAN.md), [`docs/PHASE_7_MONITORING_AND_ROLLBACK.md`](docs/PHASE_7_MONITORING_AND_ROLLBACK.md) — Complete Phase 7 staging, Redis, env matrix, smoke-test, and rollback guides.
 - [`docs/production-environment-variables.md`](docs/production-environment-variables.md) — Complete env var reference, validation rules, and Gemini key requirements.
 - [`docs/production-readiness-checklist.md`](docs/production-readiness-checklist.md) — Pre-launch checklist separating local checks, mocked tests, unverified live services, owner actions, and legal items.
 - [`docs/production-security-audit.md`](docs/production-security-audit.md) — Security audit findings, dependency status (`0` vulnerabilities after Next.js `16.5.3` / Vitest `5.1.2` upgrade), and remaining limitations.
